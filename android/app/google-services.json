@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "904667728106",
+    "project_id": "fire-base-training-2a86d",
+    "storage_bucket": "fire-base-training-2a86d.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:904667728106:android:7e7bcff5ff1e76a74eef93",
+        "android_client_info": {
+          "package_name": "com.example.firebase_training"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "904667728106-v89bvlf9gl4ovo4kcfrg8vt70p09g1lq.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.firebase_training",
+            "certificate_hash": "27c4ec5e8224bc73511fc8a7b91ceaf03ad21ecb"
+          }
+        },
+        {
+          "client_id": "904667728106-sj8dg75bfn5l17obfpj0k70jcit7vlnf.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAC_6FIGvQnzd_AHGIEoROUTqjP4Z3WnTc"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "904667728106-sj8dg75bfn5l17obfpj0k70jcit7vlnf.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

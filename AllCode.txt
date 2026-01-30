@@ -1,0 +1,4187 @@
+﻿import 'package:easy_localization/easy_localization.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:nota/services/google_auth_service.dart';
+import 'package:nota/services/local_notif_service.dart';
+import 'package:nota/view/screens/home_screen.dart';
+import 'package:nota/view/screens/log_in_screen.dart';
+
+import 'bloc/category_bloc/category_bloc.dart';
+import 'bloc/favorites_bloc/favorites_bloc.dart';
+import 'bloc/google_auth_bloc/google_auth_bloc.dart';
+import 'bloc/notes_bloc/notes_bloc.dart';
+import 'bloc/theme/theme_bloc.dart';
+import 'data/repositories/categories_repository.dart';
+import 'data/repositories/favorite_repository.dart';
+import 'data/repositories/notes_repository.dart';
+import 'data/theme/theme_data.dart';
+final GlobalKey<NavigatorState> navigatorKey = GlobalKey<NavigatorState>();
+
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await EasyLocalization.ensureInitialized();
+  await Firebase.initializeApp();
+  await NotificationService.initialize();
+  await NotificationService.scheduleDailyReminder();
+
+  runApp(
+    EasyLocalization(
+      supportedLocales: const [Locale('ar'), Locale('en')],
+      path: 'assets/translations',
+      fallbackLocale: const Locale('en'),
+      startLocale: const Locale('ar'),
+      child: const FireBaseTraining(),
+    ),
+  );
+
+  await NotificationService.scheduleDailyReminder();
+
+  // Future.delayed(const Duration(seconds: 1), () async {
+  //   await NotificationService.initialize();
+  //   await NotificationService.scheduleDailyReminder();
+  // });
+}
+
+class FireBaseTraining extends StatefulWidget {
+  const FireBaseTraining({super.key});
+
+  @override
+  State<FireBaseTraining> createState() => _FireBaseTrainingState();
+}
+
+class _FireBaseTrainingState extends State<FireBaseTraining> {
+
+  @override
+  void initState() {
+    FirebaseAuth.instance.authStateChanges().listen((User? user) {
+      if (user == null) {
+        print('====================User is currently signed out!');
+      } else {
+        print('========================User is signed in!');
+      }
+    });
+
+    super.initState();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return MultiBlocProvider(
+      providers: [
+        BlocProvider(create: (_) => GoogleAuthBloc(googleAuth: GoogleAuth())),
+        BlocProvider(create: (_) => NotesBloc(NotesRepository())),
+        BlocProvider(create: (_) => CategoryBloc(CategoriesRepository())),
+        BlocProvider(create: (_) => FavoritesBloc(FavoritesRepository())),
+        BlocProvider(create: (_) => ThemeBloc()..add(LoadThemeEvent())),
+      ],
+      child: BlocBuilder<ThemeBloc, ThemeState>(
+        builder: (context, state) {
+          return MaterialApp(
+            navigatorKey: navigatorKey,
+            localizationsDelegates: context.localizationDelegates,
+            supportedLocales: context.supportedLocales,
+            locale: context.locale,
+            theme:
+                state is LightThemeState
+                    ? MyThemeDate.lightTheme
+                    : MyThemeDate.darkTheme,
+            debugShowCheckedModeBanner: false,
+            home:
+                (FirebaseAuth.instance.currentUser == null ||
+                        !FirebaseAuth.instance.currentUser!.emailVerified)
+                    ? LogInScreen()
+                    : HomeScreen(),
+          );
+        },
+      ),
+    );
+  }
+}
+
+import 'package:equatable/equatable.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+
+import '../../data/models/category_model.dart';
+import '../../data/repositories/categories_repository.dart';
+
+part 'category_event.dart';
+
+part 'category_state.dart';
+
+class CategoryBloc extends Bloc<CategoryEvent, CategoryState> {
+  final CategoriesRepository categoriesRepository;
+
+  CategoryBloc(this.categoriesRepository) : super(CategoryInitialState()) {
+    on<LoadCategoriesEvent>(_onLoadCategoriesEvent);
+    on<AddCategoryEvent>(_onAddCategoryEvent);
+    on<UpdateCategoryEvent>(_onUpdateCategoryEvent);
+    on<DeleteCategoryEvent>(_onDeleteCategoryEvent);
+
+  }
+
+  Future<void> _onLoadCategoriesEvent(
+      LoadCategoriesEvent event,
+      Emitter<CategoryState> emit,
+      ) async {
+    emit(CategoryLoadingState());
+    try {
+      final categoryStream = categoriesRepository.getCategories(event.userId);
+      await emit.forEach(
+        categoryStream,
+        onData: (category) => CategoryLoadedState(category),
+        onError: (error, _) => CategoryErrorState(error.toString()),
+      );
+    } catch (e) {
+      emit(CategoryErrorState(e.toString()));
+    }
+  }
+
+  Future<void> _onAddCategoryEvent(AddCategoryEvent event,Emitter<CategoryState> emit)async{
+    try{
+      await categoriesRepository.addCategory(event.categoryModel,event.userId);
+    }catch (e){
+      emit(CategoryErrorState(e.toString()));
+    }
+  }
+
+  Future<void>_onUpdateCategoryEvent(UpdateCategoryEvent event,Emitter<CategoryState> emit)async{
+    try{
+      await categoriesRepository.updateCategory(event.docID, event.newName,event.userId);
+    }catch (e){
+      emit(CategoryErrorState(e.toString()));
+    }
+  }
+  Future<void> _onDeleteCategoryEvent(DeleteCategoryEvent event,Emitter<CategoryState> emit)async{
+    try{
+      await categoriesRepository.deleteCategory(event.docId,event.userId);
+    }catch (e){
+      emit(CategoryErrorState(e.toString()));
+    }
+  }
+}
+
+part of 'category_bloc.dart';
+
+sealed class CategoryEvent extends Equatable {
+  const CategoryEvent();
+  @override
+  List<Object> get props => [];
+}
+
+class LoadCategoriesEvent extends CategoryEvent{
+  final String userId;
+
+  const LoadCategoriesEvent(this.userId);
+  @override
+  List<Object> get props => [userId];
+}
+
+class AddCategoryEvent extends CategoryEvent{
+  final CategoryModel categoryModel;
+  final String userId;
+
+  const AddCategoryEvent(this.categoryModel, this.userId);
+  @override
+  List<Object> get props => [categoryModel,userId];
+}
+
+class UpdateCategoryEvent extends CategoryEvent{
+  final String docID,newName,userId;
+
+  const UpdateCategoryEvent( this.docID, this.newName, this.userId);
+  @override
+  List<Object> get props => [docID,newName,userId];
+}
+
+class DeleteCategoryEvent extends CategoryEvent{
+  final String docId,userId;
+
+  const DeleteCategoryEvent(this.docId, this.userId);
+  @override
+  List<Object> get props => [docId,userId];
+}
+part of 'category_bloc.dart';
+
+sealed class CategoryState extends Equatable {
+  const CategoryState();
+
+  @override
+  List<Object> get props => [];
+}
+
+final class CategoryInitialState extends CategoryState {}
+final class CategoryLoadingState extends CategoryState {}
+final class CategoryLoadedState extends CategoryState {
+  final List<CategoryModel> categoryModel;
+
+  const CategoryLoadedState(this.categoryModel);
+  @override
+  List<Object> get props => [categoryModel];
+
+}
+final class CategoryErrorState extends CategoryState {
+  final String errorMsg;
+
+  const CategoryErrorState(this.errorMsg);
+  @override
+  List<Object> get props => [errorMsg];
+}
+import 'package:equatable/equatable.dart';
+
+import 'package:flutter_bloc/flutter_bloc.dart';
+
+import '../../data/models/note_model.dart';
+import '../../data/repositories/favorite_repository.dart';
+
+part 'favorites_event.dart';
+
+part 'favorites_state.dart';
+
+class FavoritesBloc extends Bloc<FavoritesEvent, FavoritesState> {
+  final FavoritesRepository favoritesRepository;
+
+  FavoritesBloc(this.favoritesRepository) : super(FavoritesInitialState()) {
+    on<ToggleFavoriteEvent>(_onToggleFavorite);
+    on<GetFavoriteNotesEvent>(_onGetFavoriteNotes);
+  }
+
+  Future<void> _onToggleFavorite(
+    ToggleFavoriteEvent event,
+    Emitter<FavoritesState> emit,
+  ) async {
+    try {
+      await favoritesRepository.toggleFavorite(
+        event.userId,
+        event.categoryId,
+        event.noteId,
+        event.newValue,
+      );
+    } catch (e) {
+      emit(FavoritesErrorState(e.toString()));
+    }
+  }
+
+  Future<void> _onGetFavoriteNotes(
+      GetFavoriteNotesEvent event,
+      Emitter<FavoritesState> emit,
+      ) async {
+    emit(FavoritesLoadingState());
+
+    return emit.forEach<List<NoteModel>>(
+      favoritesRepository.getFavoriteNotes(event.userId),
+      onData: (favorites) => FavoritesLoadedState(favorites),
+      onError: (error, _) {
+        return FavoritesErrorState(error.toString());
+      },
+    );
+  }
+
+
+}
+part of 'favorites_bloc.dart';
+
+sealed class FavoritesEvent extends Equatable {
+  const FavoritesEvent();
+
+  @override
+  List<Object> get props => [];
+}
+
+class ToggleFavoriteEvent extends FavoritesEvent {
+  final String userId, categoryId, noteId;
+  final bool newValue;
+
+  const ToggleFavoriteEvent(this.userId, this.categoryId, this.noteId, this.newValue);
+  @override
+  List<Object> get props => [userId, categoryId, noteId,newValue];
+
+}
+
+class GetFavoriteNotesEvent extends FavoritesEvent{
+  final String userId;
+
+  const GetFavoriteNotesEvent(this.userId);
+
+  @override
+  List<Object> get props => [userId];
+}
+part of 'favorites_bloc.dart';
+
+sealed class FavoritesState extends Equatable {
+  const FavoritesState();
+
+  @override
+  List<Object> get props => [];
+}
+
+final class FavoritesInitialState extends FavoritesState {}
+
+final class FavoritesLoadingState extends FavoritesState{}
+
+final class FavoritesLoadedState extends FavoritesState{
+  final List<NoteModel> favorites;
+
+  const FavoritesLoadedState(this.favorites);
+
+  @override
+  List<Object> get props => [favorites];
+}
+
+final class FavoritesErrorState extends FavoritesState{
+  final String errorMsg;
+
+  const FavoritesErrorState(this.errorMsg);
+
+  @override
+  List<Object> get props => [errorMsg];
+}
+import 'package:equatable/equatable.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+
+import '../../services/google_auth_service.dart';
+
+part 'google_auth_event.dart';
+
+part 'google_auth_state.dart';
+
+class GoogleAuthBloc extends Bloc<GoogleAuthEvent, GoogleAuthState> {
+  final GoogleAuth _googleAuth;
+
+  GoogleAuthBloc({required GoogleAuth googleAuth})
+    : _googleAuth = googleAuth,
+      super(GoogleAuthInitialState()) {
+    on<GoogleAuthRequested>(_onGoogleAuthRequested);
+  }
+
+  Future<void> _onGoogleAuthRequested(
+    GoogleAuthRequested event,
+    Emitter<GoogleAuthState> emit,
+  ) async {
+    emit(GoogleAuthLoadingState());
+    try{
+      final UserCredential? userCred = await _googleAuth.signInWithGoogle();
+      if(userCred == null || userCred.user == null){
+        emit(GoogleAuthErrorState("Loging-In using this user is cancelled"));
+        return;
+      }
+      emit(GoogleAuthSuccessState(userCred.user!));
+    }on FirebaseAuthException catch (e){
+      emit(GoogleAuthErrorState(e.message ?? e.code));
+    }on UnsupportedError catch (e){
+      emit(GoogleAuthErrorState(e.message?? 'UnSupported on this app'));
+    }catch (e){
+      emit(GoogleAuthErrorState(e.toString()));
+    }
+  }
+}
+part of 'google_auth_bloc.dart';
+
+sealed class GoogleAuthEvent extends Equatable {
+  const GoogleAuthEvent();
+  @override
+  List<Object> get props => [];
+}
+
+class GoogleAuthRequested extends GoogleAuthEvent {}
+part of 'google_auth_bloc.dart';
+
+sealed class GoogleAuthState extends Equatable {
+  const GoogleAuthState();
+
+  @override
+  List<Object> get props => [];
+}
+
+class GoogleAuthInitialState extends GoogleAuthState {}
+
+class GoogleAuthLoadingState extends GoogleAuthState {}
+
+class GoogleAuthSuccessState extends GoogleAuthState {
+  final User user;
+
+  const GoogleAuthSuccessState(this.user);
+  @override
+  List<Object> get props => [user.uid];
+}
+
+class GoogleAuthErrorState extends GoogleAuthState {
+  final String errorMessage;
+
+  const GoogleAuthErrorState(this.errorMessage);
+  @override
+  List<Object> get props => [errorMessage];
+}
+import 'dart:developer';
+import 'dart:io';
+
+import 'package:equatable/equatable.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+
+import '../../data/models/note_model.dart';
+import '../../data/repositories/notes_repository.dart';
+import '../../services/local_notif_service.dart';
+
+part 'notes_event.dart';
+
+part 'notes_state.dart';
+
+class NotesBloc extends Bloc<NotesEvent, NotesState> {
+  final NotesRepository notesRepository;
+
+  NotesBloc(this.notesRepository) : super(NotesInitialState()) {
+    on<LoadNotesEvent>(_onLoadNotesEvent);
+    on<AddNoteEvent>(_onAddNoteEvent);
+    on<UpdateNoteEvent>(_onUpdateNoteEvent);
+    on<DeleteNoteEvent>(_onDeleteNoteEvent);
+    on<DeleteAllNotesEvent>(_onDeleteAllNoteEvent);
+  }
+
+  Future<void> _onLoadNotesEvent(
+      LoadNotesEvent event,
+      Emitter<NotesState> emit,
+      ) async {
+    emit(NotesLoadingState());
+    try {
+      final noteStream = notesRepository.getNotes(event.categoryId, event.userId);
+      log(noteStream.toString());
+
+      await emit.forEach<List<NoteModel>>(
+        noteStream,
+        onData: (notes) => NotesLoadedState(notes),
+        onError: (error, _) {
+          log('Error in notes stream: $error');
+          return NotesErrorState(error.toString());
+        },
+      );
+    } catch (e) {
+      emit(NotesErrorState(e.toString()));
+      log("=========================${e.toString()}");
+    }
+  }
+
+
+
+  Future<void> _onAddNoteEvent(AddNoteEvent event, Emitter<NotesState> emit) async {
+    try {
+      final newNoteId = await notesRepository.addNote(
+        event.categoryId,
+        event.noteModel,
+        event.userId,
+        imageFile: event.imageFile,
+      );
+
+      // Ø¨Ø¹Ø¯ Ù…Ø§ ØªØ±Ø¬Ø¹ Ø§Ù„Ù€ idØŒ Ù†Ø¹Ù…Ù„ Ù‡Ù†Ø§ Ø¬Ø¯ÙˆÙ„Ø© Ù„Ù„Ø¥Ø´Ø¹Ø§Ø±
+      if (event.noteModel.reminderAt != null) {
+        await NotificationService.scheduleNotification(
+          id: newNoteId.hashCode,
+          title: event.noteModel.title,
+          body: event.noteModel.content,
+          scheduledTime: event.noteModel.reminderAt!.toDate(),
+        );
+      }
+
+    } catch (e) {
+      emit(NotesErrorState(e.toString()));
+    }
+  }
+
+
+
+  Future<void> _onUpdateNoteEvent(
+    UpdateNoteEvent event,
+    Emitter<NotesState> emit,
+  ) async {
+    try {
+      await notesRepository.updateNotes(event.categoryId, event.noteModel,event.userId);
+    } catch (e) {
+      emit(NotesErrorState(e.toString()));
+    }
+  }
+
+  Future<void> _onDeleteNoteEvent(
+    DeleteNoteEvent event,
+    Emitter<NotesState> emit,
+  ) async {
+    try {
+      await notesRepository.deleteNote(event.categoryId, event.noteId,event.userId);
+      add(LoadNotesEvent(event.categoryId,event.userId));
+    } catch (e) {
+      emit(NotesErrorState(e.toString()));
+    }
+  }
+
+  Future<void> _onDeleteAllNoteEvent(
+    DeleteAllNotesEvent event,
+    Emitter<NotesState> emit,
+  ) async {
+    try{
+      await notesRepository.deleteAllNotes(event.categoryId,event.userId);
+    }catch(e){
+      emit(NotesErrorState(e.toString()));
+    }
+  }
+}
+part of 'notes_bloc.dart';
+
+sealed class NotesEvent extends Equatable {
+  const NotesEvent();
+  @override
+  List<Object> get props => [];
+}
+
+class LoadNotesEvent extends NotesEvent{
+  final String categoryId,userId;
+  const LoadNotesEvent(this.categoryId, this.userId);
+  @override
+  List<Object> get props => [categoryId,userId];
+}
+
+class AddNoteEvent extends NotesEvent{
+  final String categoryId;
+  final NoteModel noteModel;
+  final String userId;
+  final File? imageFile;
+
+  const AddNoteEvent(this.categoryId, this.noteModel, this.userId, {this.imageFile});
+  @override
+  List<Object> get props => [categoryId,noteModel,userId];
+}
+
+class UpdateNoteEvent extends NotesEvent{
+  final String categoryId,userId;
+  final NoteModel noteModel;
+
+  const UpdateNoteEvent(this.categoryId, this.noteModel, this.userId);
+  @override
+  List<Object> get props => [categoryId,userId,noteModel];
+}
+
+class DeleteNoteEvent extends NotesEvent{
+  final String categoryId,userId;
+  final String noteId;
+
+  const DeleteNoteEvent(this.categoryId, this.noteId, this.userId);
+  @override
+  List<Object> get props => [categoryId,userId,noteId];
+}
+
+class DeleteAllNotesEvent extends NotesEvent{
+  final String categoryId,userId;
+
+  const DeleteAllNotesEvent(this.categoryId, this.userId);
+
+  @override
+  List<Object> get props => [userId,categoryId];
+
+}
+part of 'notes_bloc.dart';
+
+sealed class NotesState extends Equatable {
+  const NotesState();
+
+  @override
+  List<Object> get props => [];
+}
+
+final class NotesInitialState extends NotesState {}
+
+final class NotesLoadingState extends NotesState {}
+
+final class NotesLoadedState extends NotesState {
+  final List<NoteModel> notes;
+
+  const NotesLoadedState(this.notes);
+
+  @override
+  List<Object> get props => [notes];
+}
+
+final class NotesErrorState extends NotesState {
+  final String errorMsg;
+
+  const NotesErrorState(this.errorMsg);
+
+  @override
+  List<Object> get props => [errorMsg];
+}
+import 'package:bloc/bloc.dart';
+import 'package:equatable/equatable.dart';
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../data/theme/theme_data.dart';
+
+part 'theme_event.dart';
+part 'theme_state.dart';
+
+class ThemeBloc extends Bloc<ThemeEvent, ThemeState> {
+  ThemeBloc() : super(LightThemeState(themeData: MyThemeDate.lightTheme)) {
+    on<LoadThemeEvent>(_loadTheme);
+    on<ToggleThemeEvent>(_toggleTheme);
+  }
+  final prefsKey='isDarkMode';
+
+  Future<void> _loadTheme(LoadThemeEvent event,Emitter<ThemeState> emit)async{
+    final prefs = await SharedPreferences.getInstance();
+    final isDarkMode = prefs.getBool(prefsKey)??false;
+    if(isDarkMode){
+      emit(DarkThemeState(themeData: MyThemeDate.darkTheme));
+    }else{
+      emit(LightThemeState(themeData: MyThemeDate.lightTheme));
+    }
+  }
+
+  Future<void> _toggleTheme(ToggleThemeEvent event,Emitter<ThemeState> emit)async{
+    final prefs = await SharedPreferences.getInstance();
+    final currentState =state;
+    if(currentState is LightThemeState){
+      emit(DarkThemeState(themeData: MyThemeDate.darkTheme));
+      await prefs.setBool(prefsKey, true);
+    }else{
+      emit(LightThemeState(themeData: MyThemeDate.lightTheme));
+      await prefs.setBool(prefsKey, false);
+    }
+  }
+}
+part of 'theme_bloc.dart';
+
+sealed class ThemeEvent extends Equatable {
+  const ThemeEvent();
+  @override
+  List<Object> get props => [];
+}
+
+class ToggleThemeEvent extends ThemeEvent {}
+
+class LoadThemeEvent extends ThemeEvent {}
+part of 'theme_bloc.dart';
+
+sealed class ThemeState extends Equatable {
+  const ThemeState();
+
+  @override
+  List<Object> get props => [];
+}
+
+final class ThemeInitialState extends ThemeState {}
+final class LightThemeState extends ThemeState {
+  final ThemeData themeData;
+
+  const LightThemeState({required this.themeData});
+  @override
+  List<Object> get props => [themeData];
+}
+final class DarkThemeState extends ThemeState {
+  final ThemeData themeData;
+
+  const DarkThemeState({required this.themeData});
+  @override
+  List<Object> get props => [themeData];
+}
+final class ThemeErrorState extends ThemeState {}
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+class CategoryModel {
+  final String id;
+  final String name;
+  final String userId;
+  final DateTime? createdAt;
+
+  CategoryModel({
+    this.createdAt,
+    required this.userId,
+    required this.id,
+    required this.name,
+  });
+
+  factory CategoryModel.fromFirebase(Map<String, dynamic> date, String id) {
+    return CategoryModel(
+      id: id,
+      name: date['name'] ?? '',
+      userId: date['userId'] ?? '',
+      createdAt:
+          date['createdAt'] != null
+              ? (date['createdAt'] as Timestamp).toDate()
+              : null,
+    );
+  }
+
+  Map<String, dynamic> toMap() {
+    return {
+      'name': name,
+      'userId': userId,
+      'createdAt': createdAt?? FieldValue.serverTimestamp(),
+    };
+  }
+}
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+class NoteModel {
+  final String id;
+  final String title;
+  final String content;
+  final String userId;
+  final String categoryId;
+  final bool isFav;
+  final int? notificationId;
+  final Timestamp createdAt;
+  final String? imageUrl;
+  final Timestamp? reminderAt;
+
+  NoteModel({
+    required this.id,
+    required this.title,
+    required this.content,
+    required this.userId,
+    required this.categoryId,
+    required this.isFav,
+    this.notificationId,
+    required this.createdAt,
+    this.imageUrl,
+    this.reminderAt,
+  });
+
+  Map<String, dynamic> toMap({bool forUpdate = false}) {
+    final map = {
+      'title': title,
+      'content': content,
+      'userId': userId,
+      'categoryId': categoryId,
+      'isFav': isFav,
+      'notificationId': notificationId,
+      'createdAt': createdAt,
+      'imageUrl': imageUrl,
+      'reminderAt': reminderAt,
+    };
+    if (!forUpdate) map['createdAt'] = FieldValue.serverTimestamp();
+    return map;
+  }
+
+  factory NoteModel.fromFirestore(Map<String, dynamic> data, String docId) {
+    return NoteModel(
+      id: docId,
+      title: data['title'] ?? '',
+      content: data['content'] ?? '',
+      userId: data['userId'] ?? '',
+      categoryId: data['categoryId'] ?? '',
+      isFav: data['isFav'] ?? false,
+      notificationId: data['notificationId'],
+      createdAt: data['createdAt'] ?? Timestamp.now(),
+      imageUrl: data['imageUrl'],
+      reminderAt: data['reminderAt'],
+    );
+  }
+  NoteModel copyWith({
+    String? id,
+    String? title,
+    String? content,
+    String? userId,
+    String? categoryId,
+    bool? isFav,
+    int? notificationId,
+    Timestamp? createdAt,
+    String? imageUrl,
+    Timestamp? reminderAt,
+  }) {
+    return NoteModel(
+      id: id ?? this.id,
+      title: title ?? this.title,
+      content: content ?? this.content,
+      userId: userId ?? this.userId,
+      categoryId: categoryId ?? this.categoryId,
+      isFav: isFav ?? this.isFav,
+      notificationId: notificationId ?? this.notificationId,
+      createdAt: createdAt ?? this.createdAt,
+      imageUrl: imageUrl ?? this.imageUrl,
+      reminderAt: reminderAt ?? this.reminderAt,
+    );
+  }
+
+}
+class UserModel{
+  final String userId;
+  final String userName;
+
+  UserModel({required this.userId, required this.userName});
+
+  Map<String,dynamic> toMap(){
+    return {
+      'name': userName
+    };
+  }
+  
+  factory UserModel.fromFirestore(Map<String,dynamic>date, String docId){
+    return UserModel(userId: docId, userName: date['name']);
+  }
+}
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+import '../models/category_model.dart';
+
+class CategoriesRepository {
+  final FirebaseFirestore firestore = FirebaseFirestore.instance;
+
+  Stream<List<CategoryModel>> getCategories(String userId) {
+    return firestore
+        .collection('users')
+        .doc(userId)
+        .collection('categories')
+        .orderBy('createdAt', descending: true)
+        .snapshots()
+        .map(
+          (snapshot) =>
+              snapshot.docs
+                  .map((doc) => CategoryModel.fromFirebase(doc.data(), doc.id))
+                  .toList(),
+        );
+  }
+
+  Future<void> addCategory(CategoryModel categoryModel, String userId) async {
+    await firestore
+        .collection('users')
+        .doc(userId)
+        .collection('categories')
+        .add(categoryModel.toMap());
+  }
+
+  Future<void> updateCategory(
+    String docId,
+    String newName,
+    String userId,
+  ) async {
+    await firestore
+        .collection('users')
+        .doc(userId)
+        .collection('categories')
+        .doc(docId)
+        .update({'name': newName});
+  }
+
+  Future<void> deleteCategory(String docId, String userId) async {
+    await firestore
+        .collection('users')
+        .doc(userId)
+        .collection('categories')
+        .doc(docId)
+        .delete();
+  }
+}
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+import '../models/note_model.dart';
+
+class FavoritesRepository{
+  final FirebaseFirestore firestore =FirebaseFirestore.instance;
+
+  Future<void> toggleFavorite(
+      String userId,
+      String categoryId,
+      String noteId,
+      bool newValue,
+      ) async {
+    await FirebaseFirestore.instance
+        .collection('users')
+        .doc(userId)
+        .collection('categories')
+        .doc(categoryId)
+        .collection('notes')
+        .doc(noteId)
+        .update({'isFav': newValue});
+  }
+
+
+  Stream<List<NoteModel>> getFavoriteNotes(String userId) {
+    return firestore
+        .collectionGroup('notes')
+        .where('isFav', isEqualTo: true)
+        .where('userId', isEqualTo: userId)
+        .snapshots()
+        .map(
+          (snapshot) => snapshot.docs
+          .map((doc) => NoteModel.fromFirestore(doc.data(), doc.id))
+          .toList(),
+    );
+  }
+}
+import 'dart:developer';
+import 'dart:io';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
+
+import '../../services/cloudinary_service.dart';
+import '../models/note_model.dart';
+
+
+class NotesRepository {
+  final FirebaseFirestore firestore = FirebaseFirestore.instance;
+
+  Stream<List<NoteModel>> getNotes(String categoryId, userId) {
+    return firestore
+        .collection('users')
+        .doc(userId)
+        .collection('categories')
+        .doc(categoryId)
+        .collection('notes')
+        .orderBy('createdAt', descending: true)
+        .snapshots()
+        .map(
+          (snapshot) =>
+              snapshot.docs
+                  .map((doc) => NoteModel.fromFirestore(doc.data(), doc.id))
+                  .toList(),
+        );
+  }
+
+  Future<String> addNote(
+    String categoryId,
+    NoteModel note,
+    String userId, {
+    File? imageFile,
+  }) async {
+    String? imageUrl = note.imageUrl;
+    if (imageFile != null) {
+      try {
+       final uploaded = await CloudinaryService.uploadImage(imageFile);
+        if(uploaded != null && uploaded.isNotEmpty){
+          imageUrl=uploaded;
+        }
+      }  catch (e) {
+        log('=============================ERROR UPLOADING IMAGE');
+        rethrow;
+      }
+    }
+
+    final noteWithImage = NoteModel(
+      id: note.id,
+      title: note.title,
+      content: note.content,
+      userId: note.userId,
+      categoryId: note.categoryId,
+      isFav: note.isFav,
+      createdAt: note.createdAt,
+      imageUrl: imageUrl,
+      reminderAt: note.reminderAt,
+    );
+
+    final docRef = await firestore
+        .collection('users')
+        .doc(userId)
+        .collection('categories')
+        .doc(categoryId)
+        .collection('notes')
+        .add(noteWithImage.toMap());
+
+    await docRef.update({'id': docRef.id});
+
+    return docRef.id;
+
+  }
+
+  Future<void> updateNotes(
+    String categoryId,
+    NoteModel note,
+    String userId, {
+    File? newImageFile,
+  }) async {
+    String? imageUrl = note.imageUrl;
+    if (newImageFile != null) {
+      imageUrl = await CloudinaryService.uploadImage(newImageFile);
+    }
+
+    final updatedNote = NoteModel(
+      id: note.id,
+      title: note.title,
+      content: note.content,
+      userId: note.userId,
+      categoryId: note.categoryId,
+      isFav: note.isFav,
+      createdAt: note.createdAt,
+      imageUrl: imageUrl,
+      reminderAt: note.reminderAt,
+    );
+
+    await firestore
+        .collection('users')
+        .doc(userId)
+        .collection('categories')
+        .doc(categoryId)
+        .collection('notes')
+        .doc(note.id)
+        .update(updatedNote.toMap(forUpdate: true));
+  }
+
+
+  Future<void> deleteNote(
+    String categoryId,
+    String noteId,
+    String userId,
+  ) async {
+    await firestore
+        .collection('users')
+        .doc(userId)
+        .collection('categories')
+        .doc(categoryId)
+        .collection('notes')
+        .doc(noteId)
+        .delete();
+  }
+
+  Future<void> deleteAllNotes(String categoryId, userId) async {
+    final notesRef = firestore
+        .collection('users')
+        .doc(userId)
+        .collection('categories')
+        .doc(categoryId)
+        .collection('notes');
+
+    final querySnapshot = await notesRef.get();
+    for (var doc in querySnapshot.docs) {
+      await doc.reference.delete();
+    }
+  }
+}
+import 'package:flutter/material.dart';
+
+class MyThemeDate {
+  static final ThemeData lightTheme = ThemeData.light().copyWith(
+    appBarTheme: AppBarTheme(
+      backgroundColor: Colors.white,
+      foregroundColor: Colors.black,
+      elevation: 1,
+    ),
+    colorScheme: ColorScheme.light(),
+  );
+  static final ThemeData darkTheme = ThemeData.dark().copyWith(
+    appBarTheme: AppBarTheme(
+      backgroundColor: Colors.grey.shade900,
+      foregroundColor: Colors.white,
+      elevation: 1,
+    ),
+    colorScheme: ColorScheme.dark(),
+  );
+}
+
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+
+import '../bloc/category_bloc/category_bloc.dart';
+import '../data/models/category_model.dart';
+
+class CategoryBlocActions {
+  final BuildContext context;
+
+  CategoryBlocActions(this.context);
+
+  void loadCategories(String userId) {
+    context.read<CategoryBloc>().add(LoadCategoriesEvent(userId));
+  }
+
+  void addCategory(CategoryModel categoryModel,String userId) {
+    context.read<CategoryBloc>().add(AddCategoryEvent(categoryModel,userId));
+  }
+
+  void updateCategory(String docID, newName,userId) {
+    context.read<CategoryBloc>().add(UpdateCategoryEvent(docID, newName,userId));
+  }
+
+  void deleteCategory(String docId,userId) async {
+    context.read<CategoryBloc>().add(DeleteCategoryEvent(docId,userId));
+  }
+}
+import 'dart:convert';
+import 'dart:developer';
+import 'dart:io';
+import 'package:http/http.dart' as http;
+
+class CloudinaryService {
+  static const String cloudName = 'dgjgmhuya';
+  static const String uploadPreset = 'ml_default';
+
+  static Future<String?> uploadImage(File imageFile) async {
+    try {
+      final uri = Uri.parse(
+        'https://api.cloudinary.com/v1_1/$cloudName/image/upload',
+      );
+
+      final request =
+          http.MultipartRequest('POST', uri)
+            ..fields['upload_preset'] = uploadPreset
+            ..files.add(
+              await http.MultipartFile.fromPath('file', imageFile.path),
+            );
+      final response = await request.send();
+
+      if(response.statusCode == 200){
+        final res = await http.Response.fromStream(response);
+        final data = jsonDecode(res.body);
+        return data['secure_url'];
+      }else{
+        print('Upload failed: ${response.statusCode}');
+        return null;
+      }
+    } catch (e) {
+      log('Error uploading image: $e');
+      return null;
+    }
+  }
+}
+import 'package:flutter/cupertino.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+
+import '../bloc/favorites_bloc/favorites_bloc.dart';
+
+class FavoritesBlocActions {
+  final BuildContext context;
+
+  FavoritesBlocActions(this.context);
+
+  void toggleFavorite(String userId, categoryId, noteId, bool newValue) {
+    context.read<FavoritesBloc>().add(
+      ToggleFavoriteEvent(userId, categoryId, noteId, newValue),
+    );
+  }
+
+  void getFavoriteNotes(String userId){
+    context.read<FavoritesBloc>().add(GetFavoriteNotesEvent(userId));
+  }
+}
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
+import 'package:google_sign_in/google_sign_in.dart';
+
+import '../data/models/user_model.dart';
+
+class GoogleAuth {
+  final FirebaseAuth _firebaseAuth = FirebaseAuth.instance;
+  final GoogleSignIn _googleSignIn = GoogleSignIn.instance;
+  final String webClientId =
+      '904667728106-sj8dg75bfn5l17obfpj0k70jcit7vlnf.apps.googleusercontent.com';
+
+  Future<UserCredential?> signInWithGoogle() async {
+    await _googleSignIn.initialize(clientId: kIsWeb ? webClientId : null);
+    if(kIsWeb && !_googleSignIn.supportsAuthenticate()){
+      throw UnsupportedError('==========UnSupported Error');
+    }
+    final GoogleSignInAccount? account =
+        await _googleSignIn.authenticate();
+    if(account == null){
+      return null;
+    }
+    final GoogleSignInAuthentication auth =
+       await account.authentication;
+    final credential = GoogleAuthProvider.credential(
+      idToken: auth.idToken,
+    );
+    final userCred = await _firebaseAuth.signInWithCredential(credential);
+    final user = userCred.user;
+    final docRef = FirebaseFirestore.instance.collection('users').doc(user!.uid);
+    final doc = await docRef.get();
+
+    if (!doc.exists) {
+      await docRef.set(UserModel(
+        userId: user!.uid,
+        userName: user.displayName ?? 'No Name',
+      ).toMap());
+    }
+    return userCred;
+  }
+  Future<void> signOut()async{
+    await _firebaseAuth.signOut();
+    await _googleSignIn.disconnect();
+  }
+}
+import 'dart:convert';
+
+import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter_timezone/flutter_timezone.dart';
+import 'package:timezone/data/latest.dart' as tz;
+import 'package:timezone/timezone.dart' as tz;
+import 'dart:developer';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:nota/main.dart'; // Ø¹Ø´Ø§Ù† Ù†Ø³ØªØ®Ø¯Ù… navigatorKey
+import 'package:nota/services/notification_dialog_helper.dart';
+
+
+class NotificationService {
+  static final FlutterLocalNotificationsPlugin _notificationsPlugin =
+  FlutterLocalNotificationsPlugin();
+
+  static String? selectedSound;
+
+  static Future<void> loadSelectedSound() async {
+    final prefs = await SharedPreferences.getInstance();
+    selectedSound = prefs.getString('notification_sound') ?? 'nota';
+  }
+
+  static Future<void> setSelectedSound(String sound) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('notification_sound', sound);
+    selectedSound = sound;
+  }
+
+  static void onTap(NotificationResponse notificationResponse) {
+    final payload = notificationResponse.payload ?? '';
+    String title = tr('note_title');
+    String body = tr('note_content');
+    String imageUrl = '';
+    int? nid;
+
+    if (payload.isNotEmpty) {
+      try {
+        final data = jsonDecode(payload);
+        title = data['t'] ?? title;
+        body = data['b'] ?? body;
+        imageUrl = data['img'] ?? '';
+        nid = data['nid'];
+      } catch (_) {
+        // fallback to old split
+        final parts = payload.split('|||');
+        title = parts.isNotEmpty ? parts[0] : title;
+        body = parts.length > 1 ? parts[1] : body;
+        imageUrl = parts.length > 2 ? parts[2] : '';
+      }
+    }
+
+    final context = navigatorKey.currentContext;
+    if (context != null) {
+      // if imageUrl empty and nid exists, try fetch from firestore:
+      if ((imageUrl == null || imageUrl.isEmpty) && nid != null) {
+        // fetch note by notificationId from Firestore (implement a query)
+        // then show dialog with fetched image url
+      } else {
+        NotificationDialogHelper.showNotificationDialog(
+          context,
+          title: title,
+          body: body,
+          imageUrl: imageUrl,
+        );
+      }
+    } else {
+      log('âŒ Context not available when tapping notification');
+    }
+  }
+
+
+
+  static Future<void> initialize() async {
+    await loadSelectedSound();
+    // 1) ØªÙ‡ÙŠØ¦Ø© Ø§Ù„Ù…Ù†Ø·Ù‚Ø© Ø§Ù„Ø²Ù…Ù†ÙŠØ©
+    tz.initializeTimeZones();
+    final tzInfo = await FlutterTimezone.getLocalTimezone();
+    final zoneId = tzInfo.identifier;
+    final location = tz.getLocation(zoneId);
+    tz.setLocalLocation(location);
+    log('TZ initialized with zone: $zoneId');
+
+    // 2) ØªÙ‡ÙŠØ¦Ø© Ø§Ù„Ø¨Ù„Ø¬Ù†
+    const androidInit = AndroidInitializationSettings('@drawable/app_icon');
+    const init = InitializationSettings(android: androidInit);
+
+    await _notificationsPlugin.initialize(
+      init,
+      onDidReceiveNotificationResponse: onTap,
+      onDidReceiveBackgroundNotificationResponse: onTap,
+    );
+
+    // 3) Ø·Ù„Ø¨ Ø§Ù„Ø£Ø°ÙˆÙ†Ø§Øª
+    final androidPlugin =
+    _notificationsPlugin.resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin>();
+
+    final notifGranted = await androidPlugin?.requestNotificationsPermission();
+    log('POST_NOTIFICATIONS granted: $notifGranted');
+
+    final exactGranted = await androidPlugin?.requestExactAlarmsPermission();
+    log('SCHEDULE_EXACT_ALARM granted: $exactGranted');
+  }
+
+  static Future<void> scheduleNotification({
+    required int id,
+    required String title,
+    required String body,
+    String? imageUrl,
+    required DateTime scheduledTime,
+  }) async {
+    final sound = selectedSound ?? 'nota';
+    final channelId = 'notes_channel_$sound';
+    final channelName = 'Notes Reminders ($sound)';
+    final payloadMap = jsonEncode({'t': title, 'b': body, 'img': imageUrl ?? '', 'nid': id});
+    await _notificationsPlugin.zonedSchedule(
+      id,
+      title,
+      body,
+      tz.TZDateTime.from(scheduledTime, tz.local),
+       NotificationDetails(
+        android: AndroidNotificationDetails(
+          channelId,
+          channelName,
+          channelDescription: 'ØªÙ†Ø¨ÙŠÙ‡Ø§Øª Ø§Ù„Ù…Ù„Ø§Ø­Ø¸Ø§Øª',
+          importance: Importance.max,
+          priority: Priority.high,
+          sound: RawResourceAndroidNotificationSound(sound),
+        ),
+      ),
+      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+      payload: payloadMap,
+    );
+    log('One-shot scheduled at: $scheduledTime');
+  }
+
+  static Future<void> scheduleDailyReminder() async {
+    await cancelDailyNotification();
+
+    final now = tz.TZDateTime.now(tz.local);
+    final scheduled = await _nextInstanceOfDailyAt();
+    final sound = selectedSound ?? 'nota';
+
+    await _notificationsPlugin.zonedSchedule(
+      999,
+      tr('daily_reminder_title'),
+      tr('daily_reminder_content'),
+      scheduled,
+      NotificationDetails(
+        android: AndroidNotificationDetails(
+          'daily_reminder_channel',
+          'Daily Reminder',
+          channelDescription: 'ØªØ°ÙƒÙŠØ± ÙŠÙˆÙ…ÙŠ Ù„Ø§Ø³ØªØ®Ø¯Ø§Ù… Ø§Ù„ØªØ·Ø¨ÙŠÙ‚',
+          importance: Importance.max,
+          priority: Priority.high,
+          sound: RawResourceAndroidNotificationSound(sound),
+        ),
+      ),
+      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+      matchDateTimeComponents: DateTimeComponents.time,
+    );
+
+
+    log('Daily scheduled at: $scheduled');
+  }
+
+  static Future<tz.TZDateTime> _nextInstanceOfDailyAt() async {
+    final tzInfo = await FlutterTimezone.getLocalTimezone();
+    final zoneId = tzInfo.identifier;
+    final location = tz.getLocation(zoneId);
+    final now = tz.TZDateTime.now(location);
+
+    // ÙˆÙ‚Øª Ø§Ù„Ø¥Ø´Ø¹Ø§Ø± Ø§Ù„ÙŠÙˆÙ…ÙŠ: 9 ØµØ¨Ø§Ø­Ù‹Ø§
+    var scheduled = tz.TZDateTime(location, now.year, now.month, now.day, 9);
+
+    if (scheduled.isBefore(now)) {
+      scheduled = scheduled.add(const Duration(days: 1));
+    }
+
+    log('Zone: $zoneId | Now: $now | Scheduled: $scheduled');
+    return scheduled;
+  }
+
+  static Future<void> cancelNotificationById(int id) async {
+    try {
+      await _notificationsPlugin.cancel(id);
+      log('Notification $id cancelled.');
+    } catch (e) {
+      log('Failed to cancel $id: $e');
+    }
+  }
+
+  static Future<void> cancelDailyNotification() async {
+    await _notificationsPlugin.cancel(999);
+    await _notificationsPlugin.cancel(998);
+  }
+  static Future<void> cancelAllNotifications() async {
+    try {
+      await _notificationsPlugin.cancelAll();
+      log('âœ… All notifications cancelled successfully.');
+    } catch (e) {
+      log('âŒ Failed to cancel all notifications: $e');
+    }
+  }
+
+}
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+
+import '../bloc/notes_bloc/notes_bloc.dart';
+import '../data/models/note_model.dart';
+
+class NotesBlocActions {
+  final BuildContext context;
+
+  NotesBlocActions(this.context);
+
+  void loadNotes(String categoryId, String userId) {
+    context.read<NotesBloc>().add(LoadNotesEvent(categoryId, userId));
+  }
+
+  void addNote(
+      String categoryId,
+      NoteModel noteModel,
+      String userId, {
+        File? imageFile,
+      }) {
+    context.read<NotesBloc>().add(AddNoteEvent(categoryId, noteModel, userId, imageFile: imageFile));
+  }
+
+  void updateNotes(String categoryId, NoteModel noteModel, String userId) {
+    context.read<NotesBloc>().add(UpdateNoteEvent(categoryId, noteModel, userId));
+  }
+
+  void deleteNotes(String categoryId, String noteId, String userId) {
+    context.read<NotesBloc>().add(DeleteNoteEvent(categoryId, noteId, userId));
+  }
+
+  void deleteAllNotes(String categoryId, String userId) {
+    context.read<NotesBloc>().add(DeleteAllNotesEvent(categoryId, userId));
+  }
+}
+import 'package:flutter/material.dart';
+import 'package:easy_localization/easy_localization.dart';
+import 'package:photo_view/photo_view.dart';
+
+
+class NotificationDialogHelper {
+  static void showNotificationDialog(
+      BuildContext context, {
+        required String title,
+        required String body,
+        String? imageUrl,
+      }) {
+    final screenHeight = MediaQuery.of(context).size.height;
+    final screenWidth = MediaQuery.of(context).size.width;
+
+    showDialog(
+      context: context,
+      builder: (context) {
+        return AlertDialog(
+          title: Text(
+            title.isEmpty ? tr("note_content_dialog") : title,
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+          content: Container(
+            constraints: BoxConstraints(
+              maxHeight: screenHeight * 0.7,
+              maxWidth: screenWidth * 0.9,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // ===== Ù†Øµ Ø§Ù„Ù…Ø­ØªÙˆÙ‰ =====
+                  SelectableText(
+                    body,
+                    style: const TextStyle(fontSize: 16),
+                  ),
+                  const SizedBox(height: 16),
+
+                  // ===== Ø§Ù„ØµÙˆØ±Ø© (Ø¥Ù† ÙˆØ¬Ø¯Øª) =====
+                  if (imageUrl != null && imageUrl.isNotEmpty)
+                    SizedBox(
+                      height: screenHeight * 0.4,
+                      width: screenWidth * 0.9,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: PhotoView(
+                          imageProvider: NetworkImage(imageUrl),
+                          backgroundDecoration: const BoxDecoration(
+                            color: Colors.transparent,
+                          ),
+                          minScale: PhotoViewComputedScale.contained,
+                          maxScale: PhotoViewComputedScale.covered * 3,
+                        ),
+                      ),
+                    )
+                  else
+                    const SizedBox.shrink(),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(tr("close")),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+
+import '../../bloc/favorites_bloc/favorites_bloc.dart';
+import '../widgets/note_widget.dart';
+
+class FavoriteNotesScreen extends StatelessWidget {
+  final String userId;
+
+  const FavoriteNotesScreen({super.key, required this.userId});
+
+  @override
+  Widget build(BuildContext context) {
+    context.read<FavoritesBloc>().add(GetFavoriteNotesEvent(userId));
+
+    return Scaffold(
+      appBar: AppBar(title:  Text(tr("favorites"))),
+      body: BlocBuilder<FavoritesBloc, FavoritesState>(
+        builder: (context, state) {
+          if (state is FavoritesLoadingState) {
+            return const Center(child: CircularProgressIndicator());
+          } else if (state is FavoritesLoadedState) {
+            if (state.favorites.isEmpty) {
+              return  Center(child: Text(tr("no_favorite_notes")));
+            }
+            return ListView.builder(
+              itemCount: state.favorites.length,
+              itemBuilder: (context, index) {
+                final note = state.favorites[index];
+                return NoteWidget(categoryId: note.categoryId,
+                    userId: userId,
+                    index: index,
+                    note: note,
+                    newValue: note.isFav,
+                    noteId: note.id);
+              },
+            );
+          } else if (state is FavoritesErrorState) {
+            return Center(child: Text('Error: ${state.errorMsg}'));
+          }
+          return const SizedBox.shrink();
+        },
+      ),
+    );
+  }
+}
+import 'dart:developer';
+
+import 'package:awesome_dialog/awesome_dialog.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:easy_localization/easy_localization.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+
+import '../../bloc/category_bloc/category_bloc.dart';
+import '../../bloc/theme/theme_bloc.dart';
+import '../../data/models/category_model.dart';
+import '../../services/category_bloc_actions.dart';
+import '../../services/google_auth_service.dart';
+import '../../services/local_notif_service.dart';
+import '../widgets/category_item_widget.dart';
+import '../widgets/custom_text_field.dart';
+import 'favorite_notes_screen.dart';
+import 'log_in_screen.dart';
+import 'notification_settings_screen.dart';
+
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  GlobalKey<FormState> formState = GlobalKey<FormState>();
+
+  TextEditingController name = TextEditingController();
+
+  @override
+  void dispose() {
+    // TODO: implement dispose
+    super.dispose();
+    name.dispose();
+  }
+
+  @override
+  void initState() {
+    final userId = FirebaseAuth.instance.currentUser!.uid;
+    context.read<CategoryBloc>().add(LoadCategoriesEvent(userId));
+
+    super.initState();
+    // NotificationService.scheduleDailyReminder();
+
+  }
+
+  List<QueryDocumentSnapshot> data = [];
+
+  @override
+  Widget build(BuildContext context) {
+    final categoryActions = CategoryBlocActions(context);
+    double screenHeight = MediaQuery.sizeOf(context).height;
+    return SafeArea(
+      child: Scaffold(
+        drawer: Drawer(
+          child: Column(
+            children: [
+              UserAccountsDrawerHeader(
+                accountName: Text(
+                  FirebaseAuth.instance.currentUser?.displayName ?? "No Name",
+                ),
+                accountEmail: Text(
+                  FirebaseAuth.instance.currentUser?.email ?? "No Email",
+                ),
+                currentAccountPicture: CircleAvatar(
+                  backgroundColor: Colors.white,
+                  child: Image.network(
+                    FirebaseAuth.instance.currentUser!.photoURL.toString(),
+                  ),
+                ),
+              ),
+              ListTile(
+                leading: Icon(Icons.language),
+                title:
+                context.locale.languageCode == 'ar'
+                    ? Text('English')
+                    : Text('Arabic'),
+                onTap: ()async {
+                  final currentLocale = context.locale;
+                  if (currentLocale.languageCode == 'ar') {
+                    context.setLocale(Locale('en'));
+                  } else {
+                    context.setLocale(Locale('ar'));
+                  }
+                  await NotificationService.cancelDailyNotification();
+                  await NotificationService.scheduleDailyReminder();
+
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.notifications),
+                title: Text(tr("not_settings")),
+                onTap: () {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(builder: (_) => const NotificationSettingsScreen()),
+                  );
+                },
+              ),
+
+              ListTile(
+                leading: Icon(Icons.exit_to_app, color: Colors.red),
+                title: Text(tr("logout")),
+                onTap: () {
+                  AwesomeDialog(
+                    context: context,
+                    dialogType: DialogType.warning,
+                    title: tr("logging_out_title"),
+                    desc: tr("logging_out_desc"),
+                    btnCancelOnPress: () {},
+                    btnOkOnPress: () async {
+                      await GoogleAuth().signOut();
+                      if (context.mounted) {
+                        Navigator.pushReplacement(
+                          context,
+                          MaterialPageRoute(builder: (_) => LogInScreen()),
+                        );
+                      }
+                    },
+                  ).show();
+                },
+              ),
+      
+            ],
+          ),
+        ),
+      
+        floatingActionButton: FloatingActionButton(
+          elevation: 5,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadiusGeometry.only(
+              topLeft: Radius.circular(20),
+              bottomRight: Radius.circular(20),
+            ),
+          ),
+          splashColor: Colors.orange,
+          backgroundColor: Colors.lime,
+          child: Icon(Icons.add, color: Colors.lime.shade900),
+          onPressed: () {
+            name.clear();
+            showModalBottomSheet(
+              isScrollControlled: true,
+              useSafeArea: true,
+              showDragHandle: true,
+              context: context,
+              builder: (context) {
+                return Padding(
+                  padding: EdgeInsets.only(
+                    top: 12.0,
+                    right: 8,
+                    left: 8,
+                    bottom: MediaQuery.of(context).viewInsets.bottom,
+                  ),
+                  child: Form(
+                    key: formState,
+                    child: SizedBox(
+                      height: screenHeight * .4,
+                      child: Column(
+                        children: [
+                          CustomTextField(
+                            controller: name,
+                            title: tr("category_name"),
+                            hintText: tr("category_name_hint"),
+                          ),
+                          SizedBox(height: 10),
+                          MaterialButton(
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            onPressed: () {
+                              if (name.text == '') {
+                                AwesomeDialog(
+                                  context: context,
+                                  dialogType: DialogType.warning,
+                                  title: tr("category_name_empty"),
+                                  desc: tr("category_name_empty"),
+                                  btnOkOnPress: () {},
+                                ).show();
+                                return;
+                              }
+                              final userId =
+                                  FirebaseAuth.instance.currentUser!.uid;
+      
+                              categoryActions.addCategory(
+                                CategoryModel(
+                                  id: '',
+                                  name: name.text,
+                                  userId: userId,
+                                ),
+                                userId,
+                              );
+                              Navigator.pop(context);
+                            },
+                            color: Colors.lime,
+                            child: Text(
+                              tr("add"),
+                              style: TextStyle(color: Colors.blue),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            );
+          },
+        ),
+        appBar: AppBar(
+          title: Text(tr('home_appBar')),
+          actions: <Widget>[
+            IconButton(
+              onPressed: () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder:
+                        (_) => FavoriteNotesScreen(
+                          userId: FirebaseAuth.instance.currentUser!.uid,
+                        ),
+                  ),
+                );
+              },
+              icon: Icon(Icons.favorite, color: Colors.red),
+            ),
+            BlocBuilder<ThemeBloc, ThemeState>(
+              builder: (context, state) {
+                return IconButton(
+                  onPressed: () {
+                    context.read<ThemeBloc>().add(ToggleThemeEvent());
+                  },
+                  icon:
+                  state is LightThemeState
+                      ? Icon(Icons.dark_mode)
+                      : Icon(Icons.light_mode,color: Colors.white,),
+                );
+              },
+            ),
+      
+          ],
+        ),
+        body: BlocBuilder<CategoryBloc, CategoryState>(
+          builder: (context, state) {
+            if (state is CategoryLoadingState) {
+              return Center(child: CircularProgressIndicator.adaptive());
+            } else if (state is CategoryLoadedState) {
+              final docs = state.categoryModel;
+              return docs.isEmpty
+                  ? Center(child: Text(tr("no_categories_found")))
+                  : GridView.builder(
+                    itemCount: docs.length,
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 2,
+                    ),
+                    itemBuilder: (context, i) {
+                      return CategoryItemWidget(
+                        docId: docs[i].id,
+                        oldName: docs[i].name,
+                        userId: docs[i].userId,
+                        createdAt: docs[i].createdAt,
+                      );
+                    },
+                  );
+            } else if (state is CategoryErrorState) {
+              log(state.errorMsg);
+              return Center(child: Text('Error: ${state.errorMsg}'));
+            }
+            return SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+  }
+}
+import 'package:awesome_dialog/awesome_dialog.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:easy_localization/easy_localization.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:nota/view/screens/sign_up_screen.dart';
+
+import '../../bloc/google_auth_bloc/google_auth_bloc.dart';
+import '../../data/models/user_model.dart';
+import '../widgets/another_auth_way.dart';
+import '../widgets/custom_button.dart';
+import '../widgets/custom_text_field.dart';
+import '../widgets/heading_pic.dart';
+import '../widgets/heading_title.dart';
+import 'home_screen.dart';
+
+class LogInScreen extends StatefulWidget {
+  const LogInScreen({super.key});
+
+  @override
+  State<LogInScreen> createState() => _LogInScreenState();
+}
+
+class _LogInScreenState extends State<LogInScreen> {
+  final TextEditingController email = TextEditingController();
+
+  final TextEditingController password = TextEditingController();
+
+  GlobalKey<FormState> formState = GlobalKey<FormState>();
+  bool isLoading = false;
+
+  @override
+  void dispose() {
+    // TODO: implement dispose
+    super.dispose();
+    email.dispose();
+    password.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Scaffold(
+        body: SingleChildScrollView(
+          child: Padding(
+            padding: const EdgeInsets.all(15.0),
+            child: Form(
+              key: formState,
+              child: Column(
+                children: [
+                  HeadingPic(),
+                  BlocListener<GoogleAuthBloc, GoogleAuthState>(
+                    listener: (context, state) {
+                      if (state is GoogleAuthSuccessState) {
+                        Navigator.pushReplacement(
+                          context,
+                          MaterialPageRoute(builder: (_) => HomeScreen()),
+                        );
+                      } else if (state is GoogleAuthErrorState) {
+                        AwesomeDialog(
+                          context: context,
+                          dialogType: DialogType.error,
+                          title: 'Google Sign-In failed',
+                          desc: state.errorMessage,
+                          btnOkOnPress: () {},
+                        ).show();
+                      }
+                    },
+                    child: Center(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          const SizedBox(height: 20),
+                          HeadingTitle(
+                            title: tr("login_title"),
+                            description: tr("login_description"),
+                          ),
+                          const SizedBox(height: 20),
+                          CustomTextField(
+                            controller: email,
+                            title: tr("email"),
+                            hintText: tr("email_hint"),
+                          ),
+                          const SizedBox(height: 10),
+                          CustomTextField(
+                            controller: password,
+                            title: tr("password"),
+                            hintText: tr("password_hint"),
+                            suffixIcon: true,
+                            obsecureText: true,
+                          ),
+                          // -------- Forgot Password ----------
+                          Container(
+                            alignment: Alignment.centerRight,
+                            child: TextButton(
+                              onPressed: () async {
+                                if (email.text.isEmpty) {
+                                  AwesomeDialog(
+                                    context: context,
+                                    dialogType: DialogType.error,
+                                    title: tr("error_title"),
+                                    desc: tr("invalid_data"),
+                                    btnOkOnPress: () {},
+                                  ).show();
+                                  return;
+                                }
+
+                                try {
+                                  await FirebaseAuth.instance
+                                      .sendPasswordResetEmail(
+                                        email: email.text.trim(),
+                                      );
+
+                                  AwesomeDialog(
+                                    context: context,
+                                    dialogType: DialogType.info,
+                                    title: tr("check_email_title"),
+                                    desc:
+                                       tr("check_email_desc"),
+                                    btnOkOnPress: () {},
+                                  ).show();
+                                } on FirebaseAuthException catch (e) {
+                                  if (e.code == 'invalid-email') {
+                                    AwesomeDialog(
+                                      context: context,
+                                      dialogType: DialogType.error,
+                                      title: tr("error_title"),
+                                      desc: tr("invalid_email_error"),
+                                      btnOkOnPress: () {},
+                                    ).show();
+                                  } else if (e.code == 'user-not-found') {
+                                    AwesomeDialog(
+                                      context: context,
+                                      dialogType: DialogType.error,
+                                      title: tr("error_title"),
+                                      desc:
+                                          tr("user_not_found_error"),
+                                      btnOkOnPress: () {},
+                                    ).show();
+                                  } else {
+                                    AwesomeDialog(
+                                      context: context,
+                                      dialogType: DialogType.error,
+                                      title: tr("error_title"),
+                                      desc:
+                                          e.message ?? tr("something_went_wrong"),
+                                      btnOkOnPress: () {},
+                                    ).show();
+                                  }
+                                }
+                              },
+                              child:  Text(
+                                tr("forgot_password"),
+                                style: TextStyle(color: Colors.black54),
+                              ),
+                            ),
+                          ),
+                          // -------- Login Button ----------
+                          isLoading
+                              ? CircularProgressIndicator.adaptive()
+                              : CustomButton(
+                                title: tr("login_button"),
+                                onPressed: () async {
+                                  if (formState.currentState!.validate()) {
+                                    try {
+                                      isLoading = true;
+                                      setState(() {});
+                                      await FirebaseAuth.instance
+                                          .signInWithEmailAndPassword(
+                                            email: email.text.trim(),
+                                            password: password.text.trim(),
+                                          );
+                                      final uid =
+                                          FirebaseAuth
+                                              .instance
+                                              .currentUser!
+                                              .uid;
+                                      final doc =
+                                          await FirebaseFirestore.instance
+                                              .collection('users')
+                                              .doc(uid)
+                                              .get();
+                                      final user = UserModel.fromFirestore(
+                                        doc.data()!,
+                                        doc.id,
+                                      );
+
+                                      if (FirebaseAuth
+                                          .instance
+                                          .currentUser!
+                                          .emailVerified) {
+                                        Navigator.pushReplacement(
+                                          context,
+                                          MaterialPageRoute(
+                                            builder: (context) => HomeScreen(),
+                                          ),
+                                        );
+                                      } else {
+                                        AwesomeDialog(
+                                          context: context,
+                                          dialogType: DialogType.warning,
+                                          title: tr("email_not_verified_warning"),
+                                          desc:
+                                              tr("email_not_verified_warning"),
+                                          btnOkOnPress: () {},
+                                        ).show();
+                                      }
+                                    } on FirebaseAuthException catch (e) {
+                                      isLoading = false;
+                                      setState(() {});
+                                      if (e.code == 'invalid-email') {
+                                        AwesomeDialog(
+                                          context: context,
+                                          dialogType: DialogType.error,
+                                          title: tr("error_title"),
+                                          desc: tr("invalid_email_error"),
+                                          btnOkOnPress: () {},
+                                        ).show();
+                                      } else if (e.code == 'user-not-found') {
+                                        AwesomeDialog(
+                                          context: context,
+                                          dialogType: DialogType.error,
+                                          title: tr("error_title"),
+                                          desc:
+                                             tr("user_not_found_error"),
+                                          btnOkOnPress: () {},
+                                        ).show();
+                                      } else if (e.code == 'wrong-password') {
+                                        AwesomeDialog(
+                                          context: context,
+                                          dialogType: DialogType.error,
+                                          title: tr("error_title"),
+                                          desc:
+                                              tr("wrong_password_error"),
+                                          btnOkOnPress: () {},
+                                        ).show();
+                                      } else {
+                                        AwesomeDialog(
+                                          context: context,
+                                          dialogType: DialogType.error,
+                                          title: tr("error_title"),
+                                          desc:
+                                              e.message ??
+                                              tr("something_went_wrong"),
+                                          btnOkOnPress: () {},
+                                        ).show();
+                                      }
+                                    }
+                                  } else {
+                                    print('LogIn Failed');
+                                  }
+                                },
+                              ),
+                          const SizedBox(height: 20),
+                          // -------- Divider ----------
+                          Container(
+                            width: double.infinity,
+                            alignment: Alignment.center,
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Expanded(
+                                  child: Container(
+                                    height: 1,
+                                    color: Colors.grey.shade400,
+                                  ),
+                                ),
+                                 Padding(
+                                  padding: EdgeInsets.all(8.0),
+                                  child: Text(
+                                    tr("or_login_with_google"),
+                                    style: TextStyle(color: Colors.grey),
+                                  ),
+                                ),
+                                Expanded(
+                                  child: Container(
+                                    height: 1,
+                                    color: Colors.grey.shade400,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 20),
+                          // -------- Google Login ----------
+                          BlocBuilder<GoogleAuthBloc, GoogleAuthState>(
+                            builder: (context, state) {
+                              final loading = state is GoogleAuthLoadingState;
+                              return MaterialButton(
+                                onPressed:
+                                    loading
+                                        ? null
+                                        : () {
+                                          context.read<GoogleAuthBloc>().add(
+                                            GoogleAuthRequested(),
+                                          );
+
+                                        },
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(50),
+                                ),
+                                height: 55,
+                                child:
+                                    loading
+                                        ? const SizedBox(
+                                          width: 24,
+                                          height: 24,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                        : Image.asset(
+                                          'assets/images/googleIcon.png',
+                                          width: 50,
+                                          height: 50,
+                                        ),
+                              );
+                            },
+                          ),
+                          const SizedBox(height: 20),
+                          // -------- Go to SignUp ----------
+                          AnotherAuthWay(
+                            haveAccountOrNot: tr("dont_have_account"),
+                            authWay: tr("register"),
+                            onTap: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) => SignUpScreen(),
+                                ),
+                              );
+                            },
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+import 'dart:developer';
+import 'dart:io';
+
+import 'package:awesome_dialog/awesome_dialog.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:image_picker/image_picker.dart';
+
+import '../../bloc/notes_bloc/notes_bloc.dart';
+import '../../data/models/note_model.dart';
+import '../../services/cloudinary_service.dart';
+import '../../services/local_notif_service.dart';
+import '../../services/notes_bloc_actions.dart';
+import '../widgets/custom_button.dart';
+import '../widgets/custom_text_field.dart';
+import '../widgets/note_widget.dart';
+
+class NotesView extends StatefulWidget {
+  const NotesView({super.key, required this.categoryId, required this.userId});
+
+  final String categoryId, userId;
+
+  @override
+  State<NotesView> createState() => _NotesViewState();
+}
+
+class _NotesViewState extends State<NotesView> {
+  TextEditingController noteTitle = TextEditingController();
+
+  TextEditingController noteContent = TextEditingController();
+
+  GlobalKey<FormState> formState = GlobalKey<FormState>();
+
+  String categoryName = '';
+
+  bool isLoading = false;
+
+  File? file;
+  String? uploadedImageUrl;
+
+  DateTime? selectedReminder;
+
+  final ImagePicker picker = ImagePicker();
+
+  Future<void> pickImage({required ImageSource source}) async {
+    final XFile? pickedFile = await picker.pickImage(source: source);
+    if (pickedFile != null) {
+      file = File(pickedFile.path);
+      setState(() {});
+    }
+  }
+
+  Future<String?> uploadImageToCloudinary() async {
+    if (file == null) return null;
+    setState(() => isLoading = true);
+    try {
+      final url = await CloudinaryService.uploadImage(file!);
+      if (url == null || url.isEmpty) {
+        AwesomeDialog(
+          context: context,
+          dialogType: DialogType.error,
+          title: tr('error_title'),
+          desc: 'Image Error, Try Again',
+          btnOkOnPress: () {},
+        ).show();
+        return null;
+      }
+      uploadedImageUrl = url;
+      return url;
+    } catch (e) {
+      AwesomeDialog(
+        context: context,
+        dialogType: DialogType.error,
+        title: tr('error_title'),
+        desc: 'Upload failed: ${e.toString()}',
+        btnOkOnPress: () {},
+      ).show();
+      return null;
+    } finally {
+      if (mounted) {
+        setState(() => isLoading = false);
+      }
+    }
+  }
+
+  void removeSelectedImage() {
+    file = null;
+    uploadedImageUrl = null;
+    setState(() {});
+  }
+
+  getCurrentCategory() async {
+    DocumentSnapshot categoryDoc =
+        await FirebaseFirestore.instance
+            .collection('users')
+            .doc(widget.userId)
+            .collection('categories')
+            .doc(widget.categoryId)
+            .get();
+    if (categoryDoc.exists) {
+      setState(() {
+        categoryName = categoryDoc['name'];
+      });
+    }
+  }
+
+  @override
+  void initState() {
+    // TODO: implement initState
+
+    super.initState();
+    getCurrentCategory();
+    context.read<NotesBloc>().add(
+      LoadNotesEvent(widget.categoryId, widget.userId),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final actions = NotesBlocActions(context);
+
+    double screenHeight = MediaQuery.sizeOf(context).height;
+    double screenWidth = MediaQuery.sizeOf(context).width;
+    return SafeArea(
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(
+            categoryName.isEmpty ? tr("notes") : '${tr("note")}$categoryName ',
+          ),
+          actions: <Widget>[
+            BlocBuilder<NotesBloc, NotesState>(
+              builder: (context, state) {
+                return IconButton(
+                  onPressed: () {
+                    AwesomeDialog(
+                      context: context,
+                      dialogType: DialogType.warning,
+                      title: tr("delete"),
+                      desc: tr("delete_desc"),
+                      btnCancelOnPress: () {},
+                      btnOkOnPress: () {
+                        actions.deleteAllNotes(
+                          widget.categoryId,
+                          widget.userId,
+                        );
+                      },
+                    ).show();
+                  },
+                  icon: const Icon(Icons.delete, color: Colors.red),
+                );
+              },
+            ),
+          ],
+        ),
+        floatingActionButton: FloatingActionButton(
+          backgroundColor: Colors.lime,
+          onPressed: () {
+            noteTitle.clear();
+            noteContent.clear();
+            file = null;
+            uploadedImageUrl = null;
+            showModalBottomSheet(
+              isScrollControlled: true,
+              useSafeArea: true,
+              showDragHandle: true,
+              context: context,
+              builder: (context) {
+                // return Text('data');
+                return Padding(
+                  padding: EdgeInsets.only(
+                    top: 8.0,
+                    right: 8,
+                    left: 8,
+                    bottom: MediaQuery.of(context).viewInsets.bottom,
+                  ),
+                  child: SingleChildScrollView(
+                    child: Form(
+                      key: formState,
+                      child: Column(
+                        children: [
+                          CustomTextField(
+                            controller: noteTitle,
+                            title: tr("note_title"),
+                            hintText: tr("note_title_hint"),
+                          ),
+                          SizedBox(height: screenHeight * .4 * .1),
+                          Container(
+                            alignment: Alignment.centerLeft,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                // title
+                                Text(
+                                  tr("note_content"),
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 24,
+                                  ),
+                                ),
+                                TextFormField(
+                                  maxLines: 5,
+                                  controller: noteContent,
+                                  autovalidateMode:
+                                      AutovalidateMode.onUserInteraction,
+                                  validator: (textValue) {
+                                    if (textValue == null ||
+                                        textValue.isEmpty) {
+                                      return 'REQUIRED!';
+                                    }
+                                    return null;
+                                  },
+                                  decoration: InputDecoration(
+                                    hintText: tr("note_content_hint"),
+
+                                    filled: true,
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(50),
+                                      borderSide: BorderSide(
+                                        color: Colors.grey.shade800,
+                                      ),
+                                    ),
+                                    enabledBorder: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(50),
+                                      borderSide: BorderSide(
+                                        color: Colors.grey.shade800,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                if (file != null)
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 8.0,
+                                    ),
+                                    child: Stack(
+                                      children: [
+                                        Image.file(
+                                          file!,
+                                          height: 150,
+                                          width: double.infinity,
+                                          fit: BoxFit.cover,
+                                        ),
+                                        Positioned(
+                                          right: 8,
+                                          top: 8,
+                                          child: CircleAvatar(
+                                            backgroundColor: Colors.black54,
+                                            child: IconButton(
+                                              icon: const Icon(
+                                                Icons.close,
+                                                color: Colors.white,
+                                              ),
+                                              onPressed: removeSelectedImage,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Padding(
+                                      padding: const EdgeInsets.all(4.0),
+                                      child: SizedBox(
+                                        height: 40,
+                                        width: screenWidth * .4,
+                                        child: ElevatedButton.icon(
+                                          onPressed: () async {
+                                            await pickImage(
+                                              source: ImageSource.gallery,
+                                            );
+                                          },
+
+                                          icon: const Icon(
+                                            Icons.photo_library,
+                                          ),
+                                          label: Text(tr("gallery")),
+                                        ),
+                                      ),
+                                    ),
+
+                                    Padding(
+                                      padding: const EdgeInsets.all(4.0),
+                                      child: SizedBox(
+                                        height: 40,
+                                        width: screenWidth * .4,
+                                        child: ElevatedButton.icon(
+                                          onPressed: () async {
+                                            await pickImage(
+                                              source: ImageSource.camera,
+                                            );
+                                          },
+                                          icon: const Icon(Icons.camera_alt),
+                                          label: Text(tr("camera")),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          TextButton.icon(
+                            onPressed: () async {
+                              final pickedDate = await showDatePicker(
+                                context: context,
+                                initialDate: DateTime.now(),
+                                firstDate: DateTime.now(),
+                                lastDate: DateTime(2100),
+                              );
+
+                              if (pickedDate != null) {
+                                final pickedTime = await showTimePicker(
+                                  context: context,
+                                  initialTime: TimeOfDay.now(),
+                                );
+
+                                if (pickedTime != null) {
+                                  setState(() {
+                                    selectedReminder = DateTime(
+                                      pickedDate.year,
+                                      pickedDate.month,
+                                      pickedDate.day,
+                                      pickedTime.hour,
+                                      pickedTime.minute,
+                                    );
+                                  });
+                                }
+                              }
+                            },
+                            icon: const Icon(Icons.alarm),
+                            label: Text(
+                              selectedReminder == null
+                                  ? tr("reminder")
+                                  : "${tr("alarm")} ${selectedReminder!.day}/${selectedReminder!.month} - ${selectedReminder!.hour}:${selectedReminder!.minute.toString().padLeft(2, '0')}",
+                            ),
+                          ),
+
+                          SizedBox(height: screenHeight * .03),
+
+                          isLoading ? Center(child: CircularProgressIndicator.adaptive()):CustomButton(
+                            title: tr("add_note"),
+                            onPressed: () async {
+                              if (noteTitle.text.trim().isEmpty || noteContent.text.trim().isEmpty) {
+                                AwesomeDialog(
+                                  context: context,
+                                  dialogType: DialogType.warning,
+                                  title: tr("error_title"),
+                                  desc: tr("invalid_data"),
+                                  btnOkOnPress: () {},
+                                ).show();
+                                return;
+                              }
+
+                              setState(() => isLoading = true);
+
+                              String? imageUrl;
+
+                              try {
+                                // âœ… Ù„Ùˆ ÙÙŠ ØµÙˆØ±Ø© Ù†Ø­Ø§ÙˆÙ„ Ù†Ø±ÙØ¹Ù‡Ø§
+                                if (file != null) {
+                                  imageUrl = await uploadImageToCloudinary();
+                                  if (imageUrl == null) {
+                                    throw Exception("Image upload failed");
+                                  }
+                                }
+
+                                final int notificationId = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+                                // âœ… Ø¥Ù†Ø´Ø§Ø¡ Ø§Ù„Ù†ÙˆØª Ø¨Ø¹Ø¯ Ù†Ø¬Ø§Ø­ Ø§Ù„Ø±ÙØ¹
+                                final note = NoteModel(
+                                  id: notificationId.toString(),
+                                  title: noteTitle.text.trim(),
+                                  content: noteContent.text.trim(),
+                                  createdAt: Timestamp.now(),
+                                  userId: widget.userId,
+                                  categoryId: widget.categoryId,
+                                  imageUrl: imageUrl,
+                                  isFav: false,
+                                  notificationId: notificationId,
+                                  reminderAt: selectedReminder != null
+                                      ? Timestamp.fromDate(selectedReminder!)
+                                      : null,
+                                );
+
+                                 NotesBlocActions(context).addNote(widget.categoryId, note, widget.userId,imageFile: file);
+                                // âœ… Ù„Ùˆ Ø§Ù„Ù…Ù„Ø§Ø­Ø¸Ø© ÙÙŠÙ‡Ø§ ØªØ°ÙƒÙŠØ± (reminderAt) Ù†Ø¹Ù…Ù„ Ø¥Ø´Ø¹Ø§Ø± Ù…Ø®ØµØµ Ø¨Ø§Ù„ØµÙˆØ±Ø©
+                                if (selectedReminder != null) {
+                                  try {
+                                    await NotificationService.cancelNotificationById(notificationId);
+                                    await NotificationService.scheduleNotification(
+                                      id: notificationId,
+                                      title: note.title,
+                                      body: note.content,
+                                      imageUrl: note.imageUrl,
+                                      scheduledTime: selectedReminder!,
+                                    );
+                                  } catch (e, st) {
+                                    log('Notification scheduling failed: $e\n$st');
+                                    // Ù…Ù…ÙƒÙ† ØªØ¹Ø±Ø¶ snackbar Ø¨Ø³ Ù…ØªÙ…Ù†Ø¹Ø´ Ø§Ù„Ù€ pop
+                                  }
+
+                                }
+
+
+                                await Future.delayed(const Duration(milliseconds: 300)); // ØªÙ‡Ø¯Ø¦Ø© ØµØºÙŠØ±Ø© Ù„ØªÙØ§Ø¯ÙŠ freeze
+
+
+                                NotesBlocActions(context).loadNotes(widget.categoryId, widget.userId);
+                                if (mounted) {
+                                  setState(() {
+                                    isLoading = false;
+                                    noteTitle.clear();
+                                    noteContent.clear();
+                                    file = null;
+                                    uploadedImageUrl = null;
+                                    selectedReminder = null;
+                                  });
+                                  Navigator.pop(context);
+                                }
+                              } catch (e) {
+                                if (mounted) {
+                                  setState(() => isLoading = false);
+                                  AwesomeDialog(
+                                    context: context,
+                                    dialogType: DialogType.error,
+                                    title: "ÙØ´Ù„ Ø­ÙØ¸ Ø§Ù„Ù…Ù„Ø§Ø­Ø¸Ø©",
+                                    desc: e.toString(),
+                                    btnOkOnPress: () {},
+                                  ).show();
+                                }
+                              }
+                            },
+
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            );
+          },
+          child:  Icon(Icons.add,color: Colors.lime.shade900,),
+        ),
+        body: BlocConsumer<NotesBloc, NotesState>(
+          listener: (context, state) {
+            if (state is NotesErrorState) {
+              AwesomeDialog(
+                context: context,
+                dialogType: DialogType.error,
+                title: 'ERROR',
+                desc: state.errorMsg.toString() ?? 'Something went wrong.',
+                btnOkOnPress: () {},
+              ).show();
+            }
+          },
+          builder: (context, state) {
+            if (state is NotesLoadingState) {
+              return const Center(child: CircularProgressIndicator());
+            } else if (state is NotesLoadedState) {
+              final notes = state.notes;
+              if (isLoading) {
+                return const Center(child: CircularProgressIndicator());
+              }
+
+              if (notes.isEmpty) {
+                return Center(child: Text(tr("no_notes")));
+              }
+
+              return ListView.builder(
+                itemCount: notes.length,
+                itemBuilder: (context, index) {
+                  return NoteWidget(
+                    key: ValueKey(notes[index].id),
+                    categoryId: widget.categoryId,
+                    userId: widget.userId,
+                    index: index,
+                    note: notes[index],
+                    newValue: false,
+                    noteId: notes[index].id,
+                    onNoteUpdated: (updatedNote) {
+                      setState(() {
+                        notes[index] = updatedNote;
+                      });
+                    },
+                  );
+                },
+              );
+
+            }
+
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
+  }
+}
+import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:nota/services/local_notif_service.dart';
+import 'package:audioplayers/audioplayers.dart';
+
+class NotificationSettingsScreen extends StatefulWidget {
+  const NotificationSettingsScreen({super.key});
+
+  @override
+  State<NotificationSettingsScreen> createState() =>
+      _NotificationSettingsScreenState();
+}
+
+class _NotificationSettingsScreenState
+    extends State<NotificationSettingsScreen> {
+  bool notificationsEnabled = true;
+  String? selectedSound;
+  final player = AudioPlayer();
+
+  final List<String> sounds = [
+    'nota',
+    'bell_fx',
+    'call_to_attention',
+    'new_notification',
+    'level_up',
+    'cinematic_piano',
+    'error_02',
+    'error_010',
+    'error_011',
+    'notification_power',
+    'scale',
+    'system_notification',
+    'system_notification_04',
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPrefs();
+  }
+
+  Future<void> _loadPrefs() async {
+    final prefs = await SharedPreferences.getInstance();
+    notificationsEnabled = prefs.getBool('notifications_enabled') ?? true;
+    selectedSound = prefs.getString('notification_sound') ?? 'nota';
+    setState(() {});
+  }
+
+  Future<void> _toggleNotifications(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('notifications_enabled', value);
+    setState(() => notificationsEnabled = value);
+  }
+
+  Future<void> _selectSound(String sound) async {
+    await NotificationService.setSelectedSound(sound);
+    setState(() => selectedSound = sound);
+  }
+
+  Future<void> _playSound(String sound) async {
+    await player.play(AssetSource('sounds/$sound.mp3'));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(tr("not_settings")),
+          actions: [
+            Switch(
+              value: notificationsEnabled,
+              onChanged: _toggleNotifications,
+            ),
+          ],
+        ),
+        body: ListView.builder(
+          itemCount: sounds.length,
+          itemBuilder: (context, index) {
+            final sound = sounds[index];
+            return ListTile(
+              title: Text(sound),
+              leading: IconButton(
+                icon: const Icon(Icons.play_arrow),
+                onPressed: () => _playSound(sound),
+              ),
+              trailing: IconButton(
+                icon: Icon(
+                  selectedSound == sound
+                      ? Icons.check_circle
+                      : Icons.circle_outlined,
+                  color: selectedSound == sound ? Colors.green : Colors.grey,
+                ),
+                onPressed: () async {
+                  await _selectSound(sound);
+                  await NotificationService.cancelDailyNotification();
+                  await NotificationService.scheduleDailyReminder();
+                },
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+import 'package:awesome_dialog/awesome_dialog.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:easy_localization/easy_localization.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+
+import 'package:flutter/material.dart';
+
+import '../../data/models/user_model.dart';
+import '../widgets/another_auth_way.dart';
+import '../widgets/custom_button.dart';
+import '../widgets/custom_text_field.dart';
+import '../widgets/heading_pic.dart';
+import '../widgets/heading_title.dart';
+import 'home_screen.dart';
+import 'log_in_screen.dart';
+
+class SignUpScreen extends StatefulWidget {
+  const SignUpScreen({super.key});
+
+  @override
+  State<SignUpScreen> createState() => _SignUpScreenState();
+}
+
+class _SignUpScreenState extends State<SignUpScreen> {
+  final TextEditingController userName = TextEditingController();
+
+  final TextEditingController email = TextEditingController();
+
+  final TextEditingController password = TextEditingController();
+
+  final TextEditingController confirmPassword = TextEditingController();
+
+  final GlobalKey<FormState> formState = GlobalKey<FormState>();
+  bool isLoading = false;
+
+  @override
+  void dispose() {
+    // TODO: implement dispose
+    super.dispose();
+    userName.dispose();
+    email.dispose();
+    password.dispose();
+    confirmPassword.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Scaffold(
+        body: SingleChildScrollView(
+          child: Padding(
+            padding: const EdgeInsets.all(15.0),
+            child: Form(
+              key: formState,
+              child: Column(
+                children: [
+                  const HeadingPic(),
+                  Center(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        HeadingTitle(
+                          title: tr("sign_up_title"),
+                          description: tr("sign_up_description"),
+                        ),
+                        const SizedBox(height: 20),
+
+                        /// User Name
+                        CustomTextField(
+                          controller: userName,
+                          title: tr("username"),
+                          hintText: tr("username_hint"),
+                        ),
+                        const SizedBox(height: 10),
+
+                        /// Email
+                        CustomTextField(
+                          controller: email,
+                          title: tr("email"),
+                          hintText: tr("email_hint"),
+                        ),
+                        const SizedBox(height: 10),
+
+                        /// Password
+                        CustomTextField(
+                          controller: password,
+                          title: tr("password"),
+                          hintText: tr("password_hint"),
+                          suffixIcon: true,
+                          obsecureText: true,
+                        ),
+                        const SizedBox(height: 10),
+
+                        /// Confirm Password
+                        CustomTextField(
+                          controller: confirmPassword,
+                          title: tr("confirm_password"),
+                          hintText: tr("confirm_password_hint"),
+                          suffixIcon: true,
+                          obsecureText: true,
+                        ),
+                        const SizedBox(height: 20),
+
+                        /// Sign Up Button
+                        isLoading
+                            ? const CircularProgressIndicator.adaptive()
+                            : CustomButton(
+                              title: tr("sign_up_button"),
+                              onPressed: () async {
+                                isLoading = true;
+                                setState(() {});
+
+                                if (formState.currentState!.validate()) {
+                                  if (password.text != confirmPassword.text) {
+                                    AwesomeDialog(
+                                      context: context,
+                                      dialogType: DialogType.error,
+                                      title: tr("error_title"),
+                                      desc: tr("password_not_match"),
+                                      btnOkOnPress: () {},
+                                    ).show();
+                                    return;
+                                  }
+
+                                  try {
+                                    final credential = await FirebaseAuth
+                                        .instance
+                                        .createUserWithEmailAndPassword(
+                                          email: email.text.trim(),
+                                          password: password.text.trim(),
+                                        );
+                                    final uid = credential.user!.uid;
+                                    await FirebaseFirestore.instance
+                                        .collection('users')
+                                        .doc(uid)
+                                        .set(
+                                          UserModel(
+                                            userId: uid,
+                                            userName: userName.text.trim(),
+                                          ).toMap(),
+                                        );
+
+                                    await credential.user!.updateDisplayName(
+                                      userName.text.trim(),
+                                    );
+
+                                    if (FirebaseAuth
+                                        .instance
+                                        .currentUser!
+                                        .emailVerified) {
+                                      Navigator.pushReplacement(
+                                        context,
+                                        MaterialPageRoute(
+                                          builder: (context) => const HomeScreen(),
+                                        ),
+                                      );
+                                    } else {
+                                      FirebaseAuth.instance.currentUser!
+                                          .sendEmailVerification();
+                                      Navigator.pushReplacement(
+                                        context,
+                                        MaterialPageRoute(
+                                          builder: (context) => const LogInScreen(),
+                                        ),
+                                      );
+                                    }
+                                    isLoading = false;
+                                    setState(() {});
+                                  } on FirebaseAuthException catch (e) {
+                                    if (e.code == 'weak-password') {
+                                      AwesomeDialog(
+                                        context: context,
+                                        dialogType: DialogType.error,
+                                        animType: AnimType.bottomSlide,
+                                        title: tr("error_title"),
+                                        desc:
+                                            tr("weak_password_error"),
+                                        btnCancelOnPress: () {},
+                                        btnOkOnPress: () {},
+                                      ).show();
+                                    } else if (e.code ==
+                                        'email-already-in-use') {
+                                      AwesomeDialog(
+                                        context: context,
+                                        dialogType: DialogType.warning,
+                                        animType: AnimType.scale,
+                                        title: tr("error_title"),
+                                        desc:
+                                            tr("email_already_in_use_error"),
+                                        btnCancelOnPress: () {},
+                                        btnOkOnPress: () {},
+                                      ).show();
+                                    } else if (e.code == 'invalid-email') {
+                                      AwesomeDialog(
+                                        context: context,
+                                        dialogType: DialogType.error,
+                                        title: tr("error_title"),
+                                        desc: tr("invalid_email_error"),
+                                        btnOkOnPress: () {},
+                                      ).show();
+                                    }
+                                  } catch (e) {
+                                    print("Error: $e");
+                                  }
+                                } else {
+                                  print('=============SignUp failed');
+                                }
+                              },
+                            ),
+                        const SizedBox(height: 20),
+
+                        AnotherAuthWay(
+                          haveAccountOrNot: tr("already_have_account"),
+                          authWay: tr("log_in"),
+                          onTap: () {
+                            Navigator.pop(context);
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+import 'package:flutter/material.dart';
+
+class AnotherAuthWay extends StatelessWidget {
+  const AnotherAuthWay({
+    super.key,
+    required this.haveAccountOrNot,
+    required this.authWay,
+    required this.onTap,
+  });
+
+  final String haveAccountOrNot;
+  final String authWay;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      alignment: Alignment.center,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Text(haveAccountOrNot, style: const TextStyle(fontSize: 15)),
+          GestureDetector(
+              onTap: onTap,
+              child: Text(authWay, style: const TextStyle(fontSize: 15, color: Colors.blue))),
+        ],
+      ),
+    );
+  }
+}
+import 'package:awesome_dialog/awesome_dialog.dart';
+import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:timeago/timeago.dart' as timeago;
+import '../../bloc/theme/theme_bloc.dart';
+import '../../services/category_bloc_actions.dart';
+import '../screens/notes_view.dart';
+import 'custom_text_field.dart';
+
+class CategoryItemWidget extends StatefulWidget {
+  const CategoryItemWidget({
+    super.key,
+    required this.docId,
+    required this.oldName,
+    this.createdAt,
+    required this.userId,
+  });
+
+  final String docId, oldName, userId;
+  final DateTime? createdAt;
+
+  @override
+  State<CategoryItemWidget> createState() => _CategoryItemWidgetState();
+}
+
+class _CategoryItemWidgetState extends State<CategoryItemWidget> {
+  bool isLoading = false;
+
+  GlobalKey<FormState> formState = GlobalKey<FormState>();
+
+  TextEditingController name = TextEditingController();
+
+  @override
+  void initState() {
+    // TODO: implement initState
+    super.initState();
+    timeago.setLocaleMessages('ar', timeago.ArMessages());
+    timeago.setLocaleMessages('en', timeago.EnMessages());
+  }
+
+  @override
+  void dispose() {
+    // TODO: implement dispose
+    super.dispose();
+    name.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final categoryActions = CategoryBlocActions(context);
+    double screenHeight = MediaQuery.sizeOf(context).height;
+    return isLoading
+        ? const Center(child: CircularProgressIndicator.adaptive())
+        : SizedBox(
+          height: 160,
+          child: InkWell(
+            splashColor: Colors.blueAccent,
+            onTap: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder:
+                      (context) => NotesView(
+                        categoryId: widget.docId,
+                        userId: widget.userId,
+                      ),
+                ),
+              );
+            },
+            child: Card(
+              elevation: 1,
+              child: Stack(
+                children: [
+                  Positioned(
+                    right: 0,
+                    child: PopupMenuButton<String>(
+                      icon: const Icon(Icons.more_vert),
+                      onSelected: (value) async {
+                        if (value == 'delete') {
+                          AwesomeDialog(
+                            context: context,
+                            dialogType: DialogType.warning,
+                            title: tr("delete_title"),
+                            desc: tr("delete_desc"),
+                            btnCancelOnPress: () {},
+                            btnOkOnPress: () async {
+                              setState(() => isLoading = true);
+                              categoryActions.deleteCategory(
+                                widget.docId,
+                                widget.userId,
+                              );
+                              setState(() => isLoading = false);
+                            },
+                          ).show();
+                        } else if (value == 'edit') {
+                          AwesomeDialog(
+                            context: context,
+                            dialogType: DialogType.info,
+                            title: tr("edit_title"),
+                            desc: tr("edit_desc"),
+                            btnCancelOnPress: () {},
+                            btnOkOnPress: () {
+                              showModalBottomSheet(
+                                useSafeArea: true,
+                                isScrollControlled: true,
+                                showDragHandle: true,
+                                context: context,
+                                builder: (context) {
+                                  return Padding(
+                                    padding: EdgeInsets.only(
+                                      top: 12.0,
+                                      right: 8,
+                                      left: 8,
+                                      bottom:
+                                          MediaQuery.of(
+                                            context,
+                                          ).viewInsets.bottom,
+                                    ),
+                                    child: Form(
+                                      key: formState,
+                                      child: SizedBox(
+                                        height: screenHeight * .4,
+                                        child: Column(
+                                          children: [
+                                            CustomTextField(
+                                              controller: name,
+                                              title: tr("category_name"),
+                                              hintText: widget.oldName,
+                                            ),
+                                            const SizedBox(height: 10),
+                                            isLoading
+                                                ? const CircularProgressIndicator.adaptive()
+                                                : MaterialButton(
+                                                  shape: RoundedRectangleBorder(
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          20,
+                                                        ),
+                                                  ),
+                                                  onPressed: () {
+                                                    if (name.text == '') {
+                                                      AwesomeDialog(
+                                                        context: context,
+                                                        dialogType:
+                                                            DialogType.warning,
+                                                        title: tr(
+                                                          "error_title",
+                                                        ),
+                                                        desc: tr(
+                                                          "invalid_data",
+                                                        ),
+                                                        btnOkOnPress: () {},
+                                                      ).show();
+                                                      return;
+                                                    }
+                                                    categoryActions
+                                                        .updateCategory(
+                                                          widget.docId,
+                                                          name.text,
+                                                          widget.userId,
+                                                        );
+                                                    Navigator.pop(context);
+                                                  },
+                                                  color: Colors.lime,
+                                                  child: Text(
+                                                    tr("update"),
+                                                    style: const TextStyle(
+                                                      color: Colors.blue,
+                                                    ),
+                                                  ),
+                                                ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              );
+                            },
+                          ).show();
+                        }
+                      },
+                      itemBuilder:
+                          (context) => [
+                            PopupMenuItem(
+                              value: 'edit',
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.edit, color: Colors.blue),
+                                  const SizedBox(width: 8),
+                                  Text(tr("edit_title")),
+                                ],
+                              ),
+                            ),
+                            PopupMenuItem(
+                              value: 'delete',
+                              child: Row(
+                                children: [
+                                  const Icon(Icons.delete, color: Colors.red),
+                                  const SizedBox(width: 8),
+                                  Text(tr("delete")),
+                                ],
+                              ),
+                            ),
+                          ],
+                    ),
+                  ),
+                  Center(
+                    child: BlocBuilder<ThemeBloc, ThemeState>(
+                      builder: (context, state) {
+                        return Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Image.asset(
+                              state is DarkThemeState
+                                  ? 'assets/images/nota_icon.png'
+                                  : 'assets/images/nota_icon_black.png',
+                              height: 100,
+                            ),
+                            Text(
+                              widget.oldName,
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10.0,
+                              ),
+                              child: Row(
+                                children: [
+                                  widget.createdAt != null
+                                      ? Text(
+                                        timeago.format(
+                                          widget.createdAt!,
+                                          locale: context.locale.languageCode,
+                                        ),
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      )
+                                      : Text(tr("no_date")),
+                                ],
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+  }
+}
+import 'package:flutter/material.dart';
+
+class CustomButton extends StatelessWidget {
+  const CustomButton({super.key, required this.title, required this.onPressed});
+  final String title;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialButton(
+      onPressed: onPressed,
+      color: Colors.lime,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(50),
+      ),
+      height: 55,
+      minWidth: double.infinity,
+      child: Text(
+        title,
+        style: const TextStyle(color: Colors.blue, fontSize: 18),
+      ),
+    );
+  }
+}
+import 'package:flutter/material.dart';
+
+class CustomTextField extends StatefulWidget {
+  const CustomTextField({
+    super.key,
+    required this.controller,
+    required this.title,
+    required this.hintText,
+    this.obsecureText = false,
+    this.suffixIcon = false,
+  });
+
+  final TextEditingController controller;
+  final bool obsecureText;
+  final bool suffixIcon;
+  final String title;
+  final String hintText;
+
+  @override
+  State<CustomTextField> createState() => _CustomTextFieldState();
+}
+
+class _CustomTextFieldState extends State<CustomTextField> {
+  bool _obsecureText = true;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      alignment: Alignment.centerLeft,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // title
+          Text(
+            widget.title,
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 24),
+          ),
+          TextFormField(
+            controller: widget.controller,
+            obscureText: (widget.obsecureText && _obsecureText),
+            autovalidateMode: AutovalidateMode.onUserInteraction,
+            validator: (textValue){
+              if(textValue == null || textValue.isEmpty){
+                return 'REQUIRED!';
+              }
+              return null;
+            },
+            decoration: InputDecoration(
+              hintText: widget.hintText,
+              suffixIcon:
+                  widget.suffixIcon
+                      ? IconButton(
+                        onPressed: () {
+                          setState(() {
+                            _obsecureText = !_obsecureText;
+                          });
+                        },
+                        icon: Icon(
+                          _obsecureText
+                              ? Icons.remove_red_eye_rounded
+                              : Icons.visibility_off_outlined,
+                          color: Colors.black54,
+                        ),
+                      )
+                      : null,
+              contentPadding: const EdgeInsets.symmetric(
+                vertical: 13,
+                horizontal: 20,
+              ),
+
+              filled: true,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(50),
+                borderSide: BorderSide(color: Colors.grey.shade800),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(50),
+                borderSide: BorderSide(color: Colors.grey.shade800),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+import 'package:flutter/material.dart';
+
+class HeadingPic extends StatelessWidget {
+  const HeadingPic({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: MediaQuery.sizeOf(context).height*.2,
+      child: Center(
+        child: Container(
+          padding: const EdgeInsets.all(20),
+          alignment: Alignment.center,
+          height: 90,
+          width: 90,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(50),
+            color: Colors.grey.shade300,
+          ),
+          child: Image.asset('assets/images/toDoHeader.png'),
+        ),
+      ),
+    );
+  }
+}
+import 'package:flutter/material.dart';
+
+class HeadingTitle extends StatelessWidget {
+  const HeadingTitle({super.key, required this.title, required this.description});
+  final String title;
+  final String description;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      alignment: Alignment.centerLeft,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: const TextStyle(
+              fontWeight: FontWeight.bold,
+              fontSize: 28,
+            ),
+          ),
+          Text(
+            description,
+            style: const TextStyle(
+              fontWeight: FontWeight.w800,
+              fontSize: 16,
+              color: Colors.grey,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+import 'dart:developer';
+import 'dart:io';
+
+import 'package:awesome_dialog/awesome_dialog.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:easy_localization/easy_localization.dart';
+
+import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:photo_view/photo_view.dart';
+
+import '../../data/models/note_model.dart';
+import '../../services/cloudinary_service.dart';
+import '../../services/favorite_bloc_actions.dart';
+import '../../services/local_notif_service.dart';
+import '../../services/notes_bloc_actions.dart';
+import 'custom_button.dart';
+import 'custom_text_field.dart';
+
+class NoteWidget extends StatefulWidget {
+  const NoteWidget({
+    super.key,
+    required this.categoryId,
+    required this.userId,
+    required this.index,
+    required this.note,
+    required this.newValue,
+    required this.noteId,
+    this.onNoteUpdated,
+  });
+
+  final String categoryId, userId, noteId;
+  final int index;
+  final NoteModel note;
+  final bool newValue;
+  final Function(NoteModel)? onNoteUpdated;
+
+  @override
+  State<NoteWidget> createState() => _NoteWidgetState();
+}
+
+class _NoteWidgetState extends State<NoteWidget> {
+  TextEditingController noteTitle = TextEditingController();
+
+  TextEditingController noteContent = TextEditingController();
+
+  GlobalKey<FormState> formState = GlobalKey<FormState>();
+
+  String categoryName = '';
+
+  bool isLoading = false;
+
+  Timestamp? selectedReminder;
+
+  late NoteModel updatedNote;
+
+  bool isFav = false;
+  File? selectedImageFile;
+  final ImagePicker picker = ImagePicker();
+  String? currentImageUrl;
+
+  @override
+  void initState() {
+    super.initState();
+    updatedNote = widget.note;
+    currentImageUrl = updatedNote.imageUrl;
+  }
+
+  @override
+  void didUpdateWidget(covariant NoteWidget oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Ù„Ùˆ Ø§Ù„Ù†ÙˆØª Ø§ØªØºÙŠØ±Øª (Ù…Ø«Ù„Ø§Ù‹ Ø¨Ø¹Ø¯ Ø§Ù„Ø¥Ø¶Ø§ÙØ© Ø£Ùˆ Ø§Ù„ØªØ¹Ø¯ÙŠÙ„)ØŒ Ø­Ø¯Ø« Ø§Ù„Ù†Ø³Ø®Ø© Ø§Ù„Ù…Ø­Ù„ÙŠØ©
+    if (oldWidget.note.id != widget.note.id ||
+        oldWidget.note.title != widget.note.title ||
+        oldWidget.note.content != widget.note.content ||
+        oldWidget.note.reminderAt != widget.note.reminderAt ||
+        oldWidget.note.imageUrl != widget.note.imageUrl) {
+      setState(() {
+        updatedNote = widget.note;
+      });
+    }
+  }
+
+  Future<void> pickImage({required ImageSource source}) async {
+    final XFile? pickedFile = await picker.pickImage(source: source);
+    if (pickedFile != null) {
+      setState(() {
+        selectedImageFile = File(pickedFile.path);
+      });
+    }
+  }
+
+  void removeSelectedImage() {
+    setState(() {
+      selectedImageFile = null;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final notesBlocActions = NotesBlocActions(context);
+    final favoritesBlocActions = FavoritesBlocActions(context);
+    double screenHeight = MediaQuery.sizeOf(context).height;
+    double screenWidth = MediaQuery.sizeOf(context).width;
+
+    return Padding(
+      padding: const EdgeInsets.all(8.0),
+      child: Row(
+        children: [
+          Container(
+            width: 30,
+            height: 30,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(50),
+              border: Border.all(width: 3, color: Colors.black),
+            ),
+            child: Center(
+              child: Text(
+                "${widget.index + 1}",
+                style: const TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8.0),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Note Title=========
+                Container(
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadiusGeometry.circular(20),
+                    border: BoxBorder.all(width: 3, color: Colors.black54),
+                  ),
+                  height: screenHeight * .04,
+                  child: Text(updatedNote.title),
+                ),
+                //Note Content========
+                InkWell(
+                  splashColor: Colors.black54,
+                  onTap: () {
+                    showDialog(
+                      context: context,
+                      builder: (context) {
+                        return AlertDialog(
+                          title: Text(tr("note_content_dialog")),
+                          content: Container(
+                            constraints: BoxConstraints(
+                              maxHeight: screenHeight * .7,
+                              maxWidth: screenWidth * .9,
+                            ),
+                            child: SingleChildScrollView(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  // ====== Ù†Øµ Ø§Ù„Ù…Ù„Ø§Ø­Ø¸Ø© ======
+                                  SelectableText(
+                                    updatedNote.content,
+                                    style: const TextStyle(fontSize: 16),
+                                  ),
+                                  const SizedBox(height: 16),
+
+                                  // ====== Ø§Ù„ØµÙˆØ±Ø© ======
+                                  if (updatedNote.imageUrl != null &&
+                                      updatedNote.imageUrl!.isNotEmpty)
+                                    SizedBox(
+                                      height: screenHeight * .4,
+                                      width: screenWidth * .4,
+                                      child: ClipRRect(
+                                        borderRadius: BorderRadius.circular(12),
+                                        child: PhotoView(
+                                          imageProvider: NetworkImage(
+                                            updatedNote.imageUrl!,
+                                          ),
+                                          backgroundDecoration:
+                                              const BoxDecoration(
+                                                color: Colors.transparent,
+                                              ),
+                                          minScale:
+                                              PhotoViewComputedScale.contained,
+                                          maxScale:
+                                              PhotoViewComputedScale.covered *
+                                              3,
+                                        ),
+                                      ),
+                                    )
+                                  else
+                                    SizedBox.shrink(),
+
+                                  const SizedBox(height: 16),
+
+                                  // ====== Ø§Ù„Ù…Ø¤Ù‚Øª (Ø§Ù„ØªØ°ÙƒÙŠØ±) ======
+                                  if (updatedNote.reminderAt != null)
+                                    Row(
+                                      children: [
+                                        const Icon(
+                                          Icons.alarm,
+                                          color: Colors.orange,
+                                          size: 18,
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          "${tr("alarm")}: ${DateFormat('dd/MM/yyyy - HH:mm').format(updatedNote.reminderAt!.toDate())}",
+                                          style: const TextStyle(
+                                            fontSize: 14,
+                                            color: Colors.grey,
+                                            fontStyle: FontStyle.italic,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(context),
+                              child: Text(tr("close")),
+                            ),
+                          ],
+                        );
+                      },
+                    );
+                  },
+                  child: Row(
+                    children: [
+                      Container(
+                        width: screenWidth * .65,
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadiusGeometry.circular(20),
+                          border: BoxBorder.all(width: 3, color: Colors.grey),
+                        ),
+                        height: screenHeight * .04,
+                        child: Center(child: Text(updatedNote.content)),
+                      ),
+                      const SizedBox(width: 4),
+                      SizedBox(
+                        height: screenHeight * .04,
+                        width: MediaQuery.sizeOf(context).width * .04,
+                        child:
+                            updatedNote.imageUrl != null &&
+                                    updatedNote.imageUrl!.isNotEmpty
+                                ? ClipRRect(
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Image.network(
+                                    updatedNote.imageUrl!,
+                                    fit: BoxFit.contain,
+                                  ),
+                                )
+                                : Image.asset(
+                                  'assets/images/toDoIcon.png',
+                                  fit: BoxFit.contain,
+                                ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (updatedNote.reminderAt != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8.0),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.alarm, size: 16, color: Colors.orange),
+                        const SizedBox(width: 4),
+                        Text(
+                          DateFormat(
+                            'dd/MM - HH:mm',
+                          ).format(updatedNote.reminderAt!.toDate()),
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: Colors.grey,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Expanded(child: Container()),
+          Column(
+            children: [
+              IconButton(
+                onPressed: () {
+                  favoritesBlocActions.toggleFavorite(
+                    widget.userId,
+                    widget.categoryId,
+                    widget.noteId,
+                    !updatedNote.isFav,
+                  );
+                  notesBlocActions.loadNotes(widget.categoryId, widget.userId);
+                  favoritesBlocActions.getFavoriteNotes(widget.userId);
+                  setState(() {});
+                },
+                icon: Icon(
+                  updatedNote.isFav
+                      ? Icons.favorite_rounded
+                      : Icons.favorite_outline_rounded,
+                  color: updatedNote.isFav ? Colors.red : null,
+                ),
+              ),
+              PopupMenuButton<String>(
+                icon: const Icon(Icons.more_vert_sharp),
+                onSelected: (value) async {
+                  if (value == 'delete') {
+                    AwesomeDialog(
+                      context: context,
+                      dialogType: DialogType.warning,
+                      title: tr("delete_title"),
+                      desc: tr("delete_desc"),
+                      btnCancelOnPress: () {},
+                      btnOkOnPress: () async {
+                        setState(() => isLoading = true);
+                        notesBlocActions.deleteNotes(
+                          widget.categoryId,
+                          updatedNote.id,
+                          widget.userId,
+                        );
+                        notesBlocActions.loadNotes(
+                          widget.categoryId,
+                          widget.userId,
+                        );
+                        favoritesBlocActions.getFavoriteNotes(widget.userId);
+                        setState(() => isLoading = false);
+                        log('delete done==============================');
+                      },
+                    ).show();
+                  } else if (value == 'edit') {
+                    noteTitle.text = updatedNote.title;
+                    noteContent.text = updatedNote.content;
+                    selectedReminder = updatedNote.reminderAt;
+
+                    AwesomeDialog(
+                      context: context,
+                      dialogType: DialogType.info,
+                      title: tr("edit_title"),
+                      desc: tr("edit_desc"),
+                      btnCancelOnPress: () {},
+                      btnOkOnPress: () {
+                        showModalBottomSheet(
+                          isScrollControlled: true,
+                          showDragHandle: true,
+                          context: context,
+                          builder: (context) {
+                            return Padding(
+                              padding: EdgeInsets.only(
+                                top: 8.0,
+                                right: 8,
+                                left: 8,
+                                bottom:
+                                    MediaQuery.of(context).viewInsets.bottom,
+                              ),
+                              child: SizedBox(
+                                height: screenHeight * .5,
+                                child: SingleChildScrollView(
+                                  child: Column(
+                                    children: [
+                                      CustomTextField(
+                                        controller: noteTitle,
+                                        title: tr("note_title"),
+                                        hintText: updatedNote.title,
+                                      ),
+                                      SizedBox(height: screenHeight * .02),
+
+                                      CustomTextField(
+                                        controller: noteContent,
+                                        title: tr("note_content"),
+                                        hintText: updatedNote.content,
+                                      ),
+                                      SizedBox(height: screenHeight * .02),
+
+                                      // âœ… Ø¹Ø±Ø¶ Ø§Ù„ØµÙˆØ±Ø© Ø§Ù„Ø­Ø§Ù„ÙŠØ© Ø£Ùˆ Ø§Ù„Ø¬Ø¯ÙŠØ¯Ø©
+                                      if (selectedImageFile != null)
+                                        Stack(
+                                          children: [
+                                            Image.file(
+                                              selectedImageFile!,
+                                              height: 150,
+                                              width: double.infinity,
+                                              fit: BoxFit.cover,
+                                            ),
+                                            Positioned(
+                                              right: 8,
+                                              top: 8,
+                                              child: CircleAvatar(
+                                                backgroundColor: Colors.black54,
+                                                child: IconButton(
+                                                  icon: const Icon(
+                                                    Icons.close,
+                                                    color: Colors.white,
+                                                  ),
+                                                  onPressed:
+                                                      removeSelectedImage,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        )
+                                      else if (currentImageUrl != null &&
+                                          currentImageUrl!.isNotEmpty)
+                                        Stack(
+                                          children: [
+                                            Image.network(
+                                              currentImageUrl!,
+                                              height: 150,
+                                              width: double.infinity,
+                                              fit: BoxFit.cover,
+                                            ),
+                                            Positioned(
+                                              right: 8,
+                                              top: 8,
+                                              child: CircleAvatar(
+                                                backgroundColor: Colors.black54,
+                                                child: IconButton(
+                                                  icon: const Icon(
+                                                    Icons.delete,
+                                                    color: Colors.white,
+                                                  ),
+                                                  onPressed: () {
+                                                    setState(() {
+                                                      currentImageUrl = null;
+                                                    });
+                                                  },
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+
+                                      const SizedBox(height: 10),
+
+                                      // ========================= alarm row with remove button =========================
+                                      Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          const Icon(
+                                            Icons.alarm,
+                                            color: Colors.orange,
+                                          ),
+                                          const SizedBox(width: 8),
+                                          TextButton(
+                                            onPressed: () async {
+                                              final pickedDate = await showDatePicker(
+                                                context: context,
+                                                initialDate:
+                                                    selectedReminder != null
+                                                        ? selectedReminder!
+                                                            .toDate()
+                                                        : (updatedNote
+                                                                    .reminderAt !=
+                                                                null
+                                                            ? updatedNote
+                                                                .reminderAt!
+                                                                .toDate()
+                                                            : DateTime.now()),
+                                                firstDate: DateTime.now(),
+                                                lastDate: DateTime(2100),
+                                              );
+                                              if (pickedDate != null) {
+                                                final pickedTime =
+                                                    await showTimePicker(
+                                                      context: context,
+                                                      initialTime:
+                                                          TimeOfDay.now(),
+                                                    );
+                                                if (pickedTime != null) {
+                                                  final combined = DateTime(
+                                                    pickedDate.year,
+                                                    pickedDate.month,
+                                                    pickedDate.day,
+                                                    pickedTime.hour,
+                                                    pickedTime.minute,
+                                                  );
+                                                  setState(() {
+                                                    selectedReminder =
+                                                        Timestamp.fromDate(
+                                                          combined,
+                                                        );
+                                                  });
+                                                }
+                                              }
+                                            },
+                                            child: Text(
+                                              selectedReminder != null
+                                                  ? DateFormat(
+                                                    'dd/MM - HH:mm',
+                                                  ).format(
+                                                    selectedReminder!.toDate(),
+                                                  )
+                                                  : (updatedNote.reminderAt !=
+                                                          null
+                                                      ? DateFormat(
+                                                        'dd/MM - HH:mm',
+                                                      ).format(
+                                                        updatedNote.reminderAt!
+                                                            .toDate(),
+                                                      )
+                                                      : tr("reminder")),
+                                              style: const TextStyle(
+                                                color: Colors.orange,
+                                              ),
+                                            ),
+                                          ),
+
+                                          // remove reminder button
+                                          if (selectedReminder != null ||
+                                              updatedNote.reminderAt != null)
+                                            IconButton(
+                                              icon: const Icon(
+                                                Icons.close,
+                                                color: Colors.redAccent,
+                                              ),
+                                              tooltip: tr("remove_reminder"),
+                                              onPressed: () async {
+                                                await NotificationService.cancelNotificationById(
+                                                  updatedNote.id.hashCode,
+                                                );
+
+                                                final updated = updatedNote
+                                                    .copyWith(reminderAt: null);
+
+                                                // âœ… Ø£ÙˆÙ„Ø§Ù‹: Ø­Ø¯Ù‘Ø« Ø§Ù„Ù€ UI Ù…Ø­Ù„ÙŠØ§Ù‹
+                                                if (mounted) {
+                                                  setState(() {
+                                                    updatedNote = updated;
+                                                    selectedReminder =
+                                                        null; // Ù…Ù‡Ù… Ø¬Ø¯Ù‹Ø§ Ù„ØªØ­Ø¯ÙŠØ« Ø§Ù„Ù†Øµ Ø¯Ø§Ø®Ù„ bottomsheet
+                                                  });
+                                                }
+
+                                                // âœ… Ø«Ù… Ø£Ø¨Ù„Øº Ø§Ù„ÙˆØ§Ø¬Ù‡Ø© Ø§Ù„Ø£Ù…
+                                                if (widget.onNoteUpdated !=
+                                                    null) {
+                                                  widget.onNoteUpdated!(
+                                                    updated,
+                                                  );
+                                                }
+
+                                                // âœ… Ø­Ø¯Ù‘Ø« Firestore
+                                                 NotesBlocActions(
+                                                  context,
+                                                ).updateNotes(
+                                                  widget.categoryId,
+                                                  updated,
+                                                  widget.userId,
+                                                );
+
+                                                // âœ… Ø¨Ø¹Ø¯ Ù†Ø¬Ø§Ø­ Ø§Ù„Ø­Ø°ÙØŒ Ø§Ø¹Ø±Ø¶ Ø±Ø³Ø§Ù„Ø©
+                                                if (context.mounted) {
+                                                  ScaffoldMessenger.of(
+                                                    context,
+                                                  ).showSnackBar(
+                                                    SnackBar(
+                                                      content: Text(
+                                                        tr(
+                                                          "reminder_deleted_success",
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  );
+                                                }
+
+                                                // âœ… ÙˆØ£Ø®ÙŠØ±Ù‹Ø§ØŒ Ø§Ù‚ÙÙ„ Ø§Ù„Ù€ BottomSheet
+                                                if (Navigator.canPop(context)) {
+                                                  Navigator.of(context).pop();
+                                                }
+                                              },
+                                            ),
+                                        ],
+                                      ),
+
+                                      // ========================= end alarm row =========================
+                                      SizedBox(height: screenHeight * .02),
+
+                                      CustomButton(
+                                        title: tr("update"),
+                                        onPressed: () async {
+                                          if (noteTitle.text.isEmpty ||
+                                              noteContent.text.isEmpty) {
+                                            AwesomeDialog(
+                                              context: context,
+                                              dialogType: DialogType.warning,
+                                              title: tr("error_title"),
+                                              desc: tr("invalid_data"),
+                                              btnOkOnPress: () {},
+                                            ).show();
+                                            return;
+                                          }
+
+                                          String? imageUrl = currentImageUrl;
+
+                                          // âœ… Ù„Ùˆ Ø§Ù„Ù…Ø³ØªØ®Ø¯Ù… Ø§Ø®ØªØ§Ø± ØµÙˆØ±Ø© Ø¬Ø¯ÙŠØ¯Ø©
+                                          if (selectedImageFile != null) {
+                                            imageUrl =
+                                                await CloudinaryService.uploadImage(
+                                                  selectedImageFile!,
+                                                );
+                                          }
+
+                                          // âœ… ØªØ­Ø¯ÙŠØ« Ø§Ù„Ù†ÙˆØª ÙÙŠ Firestore
+                                          notesBlocActions.updateNotes(
+                                            widget.categoryId,
+                                            NoteModel(
+                                              id: updatedNote.id,
+                                              title: noteTitle.text,
+                                              content: noteContent.text,
+                                              userId: widget.userId,
+                                              categoryId: widget.categoryId,
+                                              isFav: updatedNote.isFav,
+                                              createdAt: updatedNote.createdAt,
+                                              imageUrl: imageUrl,
+                                              reminderAt:
+                                                  selectedReminder ??
+                                                  updatedNote.reminderAt,
+                                            ),
+                                            widget.userId,
+                                          );
+
+                                          final idToUse = updatedNote.notificationId ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
+                                          // âœ… Ù„Ùˆ ÙÙŠÙ‡ ØªØ°ÙƒÙŠØ±ØŒ Ù†Ø¹Ù…Ù„ Ù„Ù‡ Ø¥Ø´Ø¹Ø§Ø±
+                                          if (selectedReminder != null) {
+                                            await NotificationService.cancelNotificationById(
+                                              idToUse,
+                                            );
+                                            await NotificationService.scheduleNotification(
+                                              id: idToUse,
+                                              title: noteTitle.text,
+                                              body: noteContent.text,
+                                              imageUrl: imageUrl,
+                                              scheduledTime:
+                                                  selectedReminder!.toDate(),
+                                            );
+                                          }
+
+                                          // âœ… Ù†Ø¯ÙŠ Firebase ÙØ±ØµØ© ÙŠØ­Ø¯Ø« Ø§Ù„Ø¨ÙŠØ§Ù†Ø§Øª
+                                          await Future.delayed(
+                                            const Duration(milliseconds: 200),
+                                          );
+
+                                          // âœ… Ù†Ø¹ÙŠØ¯ ØªØ­Ù…ÙŠÙ„ Ø§Ù„Ù†ÙˆØªØ³ ÙˆØ§Ù„ÙÙŠÙÙˆØ±ÙŠØª
+                                          notesBlocActions.loadNotes(
+                                            widget.categoryId,
+                                            widget.userId,
+                                          );
+                                          favoritesBlocActions.getFavoriteNotes(
+                                            widget.userId,
+                                          );
+
+                                          // âœ… Ù†Ù‚ÙÙ„ Ø§Ù„Ù€ BottomSheet
+                                          Navigator.pop(context);
+                                        },
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        );
+                      },
+                    ).show();
+                  }
+                },
+                itemBuilder:
+                    (context) => [
+                      PopupMenuItem(
+                        value: 'edit',
+                        child: Row(
+                          children: [
+                            const Icon(Icons.edit, color: Colors.green),
+                            const SizedBox(width: 8),
+                            Text(tr("edit_title")),
+                          ],
+                        ),
+                      ),
+                      PopupMenuItem(
+                        value: 'delete',
+                        child: Row(
+                          children: [
+                            const Icon(Icons.delete, color: Colors.red),
+                            const SizedBox(width: 8),
+                            Text(tr("delete")),
+                          ],
+                        ),
+                      ),
+                    ],
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
